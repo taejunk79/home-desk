@@ -72,9 +72,11 @@ Python이 없으면 설치 창이 받는 곳을 알려 줍니다.
 
 날씨와 지역 찾기는 Open-Meteo에서 받습니다.
 
-## 권리
+## 라이선스
 
-따로 라이선스를 정하지 않았습니다. 코드의 권리는 만든 사람에게 있습니다. 함께 든 Microsoft WebView2 SDK(`app/THIRD-PARTY.txt`)와 Pretendard 글꼴(`web/fonts/Pretendard-LICENSE.txt`)은 각자의 라이선스를 따릅니다.
+[MIT 라이선스](LICENSE)입니다. 자유롭게 쓰고 고치고 배포할 수 있습니다. 그대로든 고쳐서든 배포할 때는 `LICENSE`의 저작권 표시와 출처 주소(https://github.com/taejunk79/home-desk)를 지우지 말고 함께 넣어 주세요.
+
+함께 든 Microsoft WebView2 SDK(`app/THIRD-PARTY.txt`)와 Pretendard 글꼴(`web/fonts/Pretendard-LICENSE.txt`)은 각자의 라이선스를 따릅니다.
 
 ## 2.3.0에서 바뀐 점
 
