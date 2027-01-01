@@ -1,4 +1,5 @@
-﻿// Home Desk 독립 창. 왼쪽(또는 오른쪽) 세로 칸에 Threads와 고른 AI(Gemini·Claude·ChatGPT)를 위아래로, 나머지에 Home Desk를 띄운다.
+﻿// Home Desk 독립 창. 왼쪽(또는 오른쪽) 옆 칸에 Threads와 AI(Gemini·Claude·ChatGPT)를 위아래, 2열, 나란히 가운데 고른 대로, 나머지에 Home Desk를 띄운다.
+// 옆 칸은 하나씩 새 창으로 옮겨 다른 모니터에 둘 수 있다.
 // YouTube와 Netflix는 Home Desk의 영상 카드 자리에 맞춰 얹는다.
 // 설치할 때 이 PC에 들어 있는 .NET Framework 컴파일러로 만들므로 C# 5 문법만 쓴다.
 using System;
@@ -21,7 +22,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: AssemblyTitle("Home Desk")]
 [assembly: AssemblyProduct("Home Desk")]
-[assembly: AssemblyVersion("2.10.1.0")]
+[assembly: AssemblyVersion("2.11.0.0")]
 
 static class Native
 {
@@ -40,8 +41,6 @@ static class Native
     {
         try { int v = dark ? 1 : 0; DwmSetWindowAttribute(h, 20, ref v, 4); } catch (Exception) { }
     }
-    /// <summary>Home Desk 본창을 찾는다.</summary>
-    public static IntPtr Main(Process p) { return p.MainWindowHandle; }   // 이름을 바꿀 수 있으므로 제목으로 찾지 않는다
     public static void Front(IntPtr h)
     {
         if (IsIconic(h)) ShowWindow(h, 9);
@@ -70,26 +69,26 @@ public static class Taskbar
         return all;
     }
 
-    /// <summary>screen: 감출 모니터의 이름. null이면 모두 보인다.</summary>
-    public static void Hide(string screen)
+    /// <summary>screens: 감출 모니터의 이름들. 비어 있으면 모두 보인다.</summary>
+    public static void Hide(params string[] screens)
     {
-        if (screen == null && !used) return;
+        if (screens.Length == 0 && !used) return;
         try
         {
             foreach (IntPtr h in All())
             {
                 Box b;
-                bool hide = screen != null && GetWindowRect(h, out b) && Screen.FromRectangle(Rectangle.FromLTRB(b.L, b.T, b.R, b.B)).DeviceName == screen;
+                bool hide = screens.Length > 0 && GetWindowRect(h, out b) && Array.IndexOf(screens, Screen.FromRectangle(Rectangle.FromLTRB(b.L, b.T, b.R, b.B)).DeviceName) >= 0;
                 if (hide) used = true;
                 if (hide == IsWindowVisible(h)) ShowWindow(h, hide ? 0 : 8);
             }
-            if (screen == null) used = false;
+            if (screens.Length == 0) used = false;
         }
         catch (Exception) { }
     }
 
     /// <summary>지난번에 갑자기 꺼져 감춰진 채 남았을 수도 있으므로 무조건 되살린다.</summary>
-    public static void Restore() { used = true; Hide(null); }
+    public static void Restore() { used = true; Hide(); }
 }
 
 /// <summary>화면에 떠 있는 창 하나.</summary>
@@ -295,15 +294,14 @@ public static class Shell
         return got;
     }
 
-    /// <summary>켜진 창 목록. Home Desk는 뺀다.</summary>
-    public static string List()
+    /// <summary>켜진 창 목록. Home Desk 본창(main)은 뺀다.</summary>
+    public static string List(IntPtr main)
     {
-        int me = Process.GetCurrentProcess().Id;
         List<object> all = new List<object>();
         HashSet<IntPtr> alive = new HashSet<IntPtr>();
         foreach (Win w in Raiser.Windows(true))
         {
-            if (w.Pid == me) continue;
+            if (w.Id == main) continue;
             alive.Add(w.Id);
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["id"] = w.Id.ToInt64().ToString();
@@ -394,7 +392,7 @@ public class Spot
     }
 }
 
-/// <summary>세로 칸에 띄우는 사이트 하나. 모델을 늘리려면 DeskForm.Sites에 한 줄을 더하고 web/app.js의 PANES에도 같은 이름으로 더한다.</summary>
+/// <summary>옆 칸에 띄우는 사이트 하나. 모델을 늘리려면 DeskForm.Sites에 한 줄을 더하고 web/app.js의 PANES에도 같은 이름으로 더한다.</summary>
 public class Site
 {
     public readonly string Id, Name, Home;
@@ -404,8 +402,9 @@ public class Site
     public WebView2 View;      // 처음 켤 때 만든다
     public string Next;
     public DateTime Left = DateTime.MaxValue;   // 닫은 때
+    public bool Away;          // 새 창에 띄우는지
+    public Button Move;        // 새 창으로 옮기거나 되돌리는 단추
     public readonly Panel Box = new Panel();
-    public readonly Splitter Under = new Splitter();   // 아래 것과의 경계선
     public readonly TableLayoutPanel Bar = new TableLayoutPanel();
 
     public Site(string id, string name, string home, int share, params string[] hosts)
@@ -413,7 +412,7 @@ public class Site
         Id = id; Name = name; Home = home; Share = share; this.hosts = hosts;
     }
 
-    /// <summary>세로 칸 안에서 열어도 되는 주소인지. "*.": 아래 주소까지 모두.</summary>
+    /// <summary>옆 칸 안에서 열어도 되는 주소인지. "*.": 아래 주소까지 모두.</summary>
     public bool Owns(string uri)
     {
         Uri u;
@@ -426,6 +425,228 @@ public class Site
     }
 }
 
+/// <summary>옆 칸을 늘어놓는 판. 본창의 옆자리와 새 창이 하나씩 가진다. 길이는 모두 화면 배율을 뺀 값에 k를 곱해 쓴다.</summary>
+public class Deck : Panel
+{
+    public const int Low = 240, Slim = 400, Pair = Slim * 2 + 6;   // 한 칸의 가장 낮은 높이, 좌우로 둘 때 한 칸의 가장 좁은 폭, 좌우 둘에 드는 폭
+    public static readonly string[] Modes = { "stack", "grid", "row" };   // 위아래, 2열(넷이면 밭 전 자), 나란히 한 줄
+    public readonly List<Site> On = new List<Site>();
+    public List<Site> Together;   // "넓게"를 누르기 전에 켜져 있던 것
+    public int Mode;              // Modes의 차례
+    public int Col = 50, Row = 50;
+    public Site Only;             // 영상을 전체 화면으로 보는 칸
+    public Action Moved = delegate { };
+    readonly Panel[] grips = new Panel[3];
+    int drag = -1;
+
+    public Deck()
+    {
+        for (int i = 0; i < grips.Length; i++)
+        {
+            int n = i;
+            Panel g = grips[i] = new Panel();
+            g.Visible = false;
+            g.MouseDown += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { Settle(); drag = n; } };
+            g.MouseMove += delegate { if (drag == n) Pull(n, PointToClient(Control.MousePosition)); };
+            g.MouseUp += delegate { if (drag == n) { drag = -1; Moved(); } };
+            Controls.Add(g);
+        }
+    }
+
+    /// <summary>좌우로 c개를 두는 데 드는 폭.</summary>
+    public static int Need(int c) { return Slim * c + 6 * (c - 1); }
+
+    /// <summary>한 줄에 놓을 수. 고른 배치에 폭이 모자라면 나란히 → 2열 → 위아래로 줄인다.</summary>
+    public static int Cols(int n, int mode, int width, float k)
+    {
+        if (n < 2 || mode == 0 || width < (int)(Pair * k)) return 1;
+        return mode == 2 && width >= (int)(Need(n) * k) ? n : 2;
+    }
+
+    /// <summary>칸 n개의 자리. share는 위아래로 놓을 때 마지막 것을 뺀 나머지의 높이(%).</summary>
+    public static Rectangle[] Cells(int n, int cols, Size s, int gap, int col, int row, int[] share)
+    {
+        Rectangle[] r = new Rectangle[n];
+        if (cols > 2)   // 나란히 셋이나 넷은 폭이 모두 같다
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int a = (s.Width + gap) * i / n, b = (s.Width + gap) * (i + 1) / n - gap;
+                r[i] = new Rectangle(a, 0, Math.Max(0, b - a), s.Height);
+            }
+            return r;
+        }
+        if (cols == 2)
+        {
+            int left = (s.Width - gap) * col / 100, top = n > 2 ? (s.Height - gap) * row / 100 : s.Height;
+            for (int i = 0; i < n; i++)
+            {
+                int y = i < 2 ? 0 : top + gap, h = Math.Max(0, i < 2 ? top : s.Height - y);
+                if (i == n - 1 && n % 2 == 1) r[i] = new Rectangle(0, y, s.Width, h);   // 셋이면 마지막 것이 아래를 모두 쓴다
+                else r[i] = i % 2 == 0 ? new Rectangle(0, y, left, h) : new Rectangle(left + gap, y, Math.Max(0, s.Width - left - gap), h);
+            }
+            return r;
+        }
+        int sum = 0, room = n > 0 ? 100 * (n - 1) / n : 0, at = 0;
+        for (int i = 0; i < n - 1; i++) sum += share[i];
+        for (int i = 0; i < n; i++)
+        {
+            // 여럿을 켜서 맨 아래 칸이 너무 얇아지면 비율대로 줄인다
+            int h = i == n - 1 ? s.Height - at : sum <= 90 ? s.Height * share[i] / 100 : s.Height * share[i] / sum * room / 100;
+            r[i] = new Rectangle(0, at, s.Width, Math.Max(0, h));
+            at += h + gap;
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// 사용자가 고른 배치가 들어갈 수 없으면 까닭을, 들어가면 null을 돌려준다.
+    /// n, was: 켜려는 칸과 지금 칸의 수. mode, modeWas: 고른 배치와 지금 배치. width, height: 지금 쓸 수 있는 크기. most: 창을 가장 키웠을 때의 폭.
+    /// </summary>
+    public static string Refuse(int n, int was, int mode, int modeWas, int width, int height, int most, bool away)
+    {
+        string where = away ? "새 창" : "옆 칸";
+        int want = mode == 2 ? Math.Max(2, n) : 2;
+        if (width < Need(want) && mode > 0 && (mode != modeWas || mode == 2 && n > was))
+        {
+            if (most >= Need(want)) return "지금은 창이 좁아 " + where + "에 좌우로 " + want + "개를 둘 수 없습니다.\n\n창을 키운 뒤 다시 골라 주세요.";
+            int fits = Math.Max(1, (most + 6) / (Slim + 6));
+            return "이 모니터는 폭이 좁아 " + where + "에 좌우로 " + want + "개를 둘 수 없습니다. 한 줄에 " + (fits == 1 ? "하나만" : fits + "개까지") + " 놓을 수 있습니다.\n\n"
+                + (fits == 1 ? "위아래 배치를 쓰거나, " : "2열이나 위아래 배치를 쓰거나, ") + (away ? "새 창을 더 넓은 모니터로 옮겨 주세요." : "칸을 새 창으로 옮겨 주세요.");
+        }
+        int cols = Cols(n, mode, width, 1f), rows = (n + cols - 1) / cols, fit = Math.Max(1, height / Low);
+        if (n <= was || rows <= fit) return null;
+        return "지금 창 높이에서는 " + where + "에 " + fit * cols + "개까지 놓을 수 있습니다.\n\n"
+            + (cols == 1 && width >= Pair ? "2열로 바꾸거나, " : "창을 키우거나, ") + (away ? "다른 칸을 닫아 주세요." : "칸을 새 창으로 옮겨 주세요.");
+    }
+
+    public void Set(List<Site> want, int mode)
+    {
+        foreach (Site x in On) if (!want.Contains(x) && x.Box.Parent == this) x.Box.Visible = false;
+        On.Clear();
+        On.AddRange(want);
+        Mode = mode;
+        foreach (Site x in On) if (x.Box.Parent != this) Controls.Add(x.Box);
+        Arrange();
+    }
+
+    public void Arrange()
+    {
+        float k = Native.Scale(this);
+        int gap = Math.Max(5, (int)(6 * k)), n = On.Count;
+        foreach (Panel g in grips) if (n < 2 || Only != null) g.Visible = false;
+        if (Only != null)
+        {
+            foreach (Site x in On) if (x != Only) x.Box.Visible = false;
+            Only.Bar.Visible = false;
+            Only.Box.Bounds = ClientRectangle;
+            return;
+        }
+        if (n == 0 || Width < 1 || Height < 1) return;
+        int cols = Cols(n, Mode, Width, k);
+        int[] share = new int[n];
+        for (int i = 0; i < n; i++) share[i] = On[i].Share;
+        Rectangle[] r = Cells(n, cols, ClientSize, gap, Col, Row, share);
+        SuspendLayout();
+        for (int i = 0; i < n; i++)
+        {
+            On[i].Bar.Height = (int)(32 * k);
+            On[i].Bar.Visible = true;
+            On[i].Box.Bounds = r[i];
+            On[i].Box.Visible = true;
+        }
+        for (int i = 0; i < grips.Length; i++)
+        {
+            bool use = cols == 2 ? i == 0 || i == 1 && n > 2 : i < n - 1, tall = cols > 2 || cols == 2 && i == 0;
+            if (use) grips[i].Bounds = tall ? new Rectangle(r[i].Right, 0, gap, cols == 2 && n == 3 ? r[0].Height : Height) : new Rectangle(0, r[cols == 2 ? 0 : i].Bottom, Width, gap);
+            grips[i].Cursor = cols > 2 ? Cursors.Default : tall ? Cursors.SizeWE : Cursors.SizeNS;
+            grips[i].Visible = use;
+        }
+        ResumeLayout(true);
+    }
+
+    /// <summary>나눠 보인 지금 높이를 그대로 기억해야 다른 경계선이 따라 움직이지 않는다.</summary>
+    void Settle()
+    {
+        if (Height < 1 || Cols(On.Count, Mode, Width, Native.Scale(this)) > 1) return;
+        for (int i = 0; i < On.Count - 1; i++) On[i].Share = Keep(On[i].Box.Height * 100 / Height, 15, 85);
+    }
+
+    public static int Keep(int v, int lo, int hi) { return Math.Max(lo, Math.Min(Math.Max(lo, hi), v)); }
+
+    void Pull(int n, Point p)
+    {
+        if (Width < 1 || Height < 1 || n >= On.Count) return;
+        float k = Native.Scale(this);
+        int cols = Cols(On.Count, Mode, Width, k);
+        if (cols > 2) return;
+        if (cols == 2)
+        {
+            int slim = (int)Math.Ceiling(Slim * k * 100 / Width), low = (int)Math.Ceiling(140 * k * 100 / Height);
+            if (n == 0) Col = Keep(p.X * 100 / Width, Math.Min(50, slim), Math.Max(50, 100 - slim));
+            else Row = Keep(p.Y * 100 / Height, Math.Min(50, low), Math.Max(50, 100 - low));
+        }
+        else
+        {
+            int top = On[n].Box.Top, rest = 0, min = (int)(140 * k);
+            for (int i = n + 1; i < On.Count - 1; i++) rest += On[i].Box.Height;
+            On[n].Share = Keep(Keep(p.Y - top, min, Height - top - rest - min) * 100 / Height, 15, 85);
+        }
+        Arrange();
+    }
+
+    public void Tone(Color back, Color line)
+    {
+        BackColor = back;
+        foreach (Panel g in grips) g.BackColor = line;
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+}
+
+/// <summary>옆 칸을 따로 띄우는 새 창. 처음에는 본창이 없는 모니터에 꽉 차게 열고, 그 뒤로는 둔 자리를 기억한다.</summary>
+public class SideForm : Form
+{
+    public readonly Deck Deck = new Deck();
+    public readonly Spot Spot;
+    public Site Movie;      // 영상을 전체 화면으로 보는 칸
+    public bool Own;        // 영상 때문에 전체 화면으로 바꿨는지
+
+    public SideForm(Form main, string place)
+    {
+        Spot = new Spot(this);
+        AutoScaleMode = AutoScaleMode.None;
+        MinimumSize = new Size(420, 320);
+        Icon = main.Icon;
+        Text = Title(main.Text);
+        Deck.Dock = DockStyle.Fill;
+        Controls.Add(Deck);
+        if (Spot.Load(this, place)) return;
+        StartPosition = FormStartPosition.Manual;
+        Screen here = Screen.FromControl(main), other = null;
+        foreach (Screen s in Screen.AllScreens) if (s.DeviceName != here.DeviceName) { other = s; break; }
+        Rectangle w = (other ?? here).WorkingArea;
+        Bounds = new Rectangle(w.X + w.Width / 5, w.Y + w.Height / 10, w.Width * 7 / 10, w.Height * 8 / 10);
+        if (other != null) WindowState = FormWindowState.Maximized;
+    }
+
+    public static string Title(string name) { return "옆 화면 · " + name; }
+
+    /// <summary>칸을 놓을 수 있는 크기. 아직 열지 않았으면 열릴 크기로 어림한다.</summary>
+    public Size Room()
+    {
+        if (Visible && WindowState != FormWindowState.Minimized) return ClientSize;
+        Size s = WindowState == FormWindowState.Maximized ? Screen.FromRectangle(Bounds).WorkingArea.Size : WindowState == FormWindowState.Minimized ? RestoreBounds.Size : Bounds.Size;
+        return new Size(s.Width, s.Height - (int)(32 * Native.Scale(this)));
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x02E0) BeginInvoke((Action)Deck.Arrange);   // 배율이 다른 모니터로 옮겼을 때
+    }
+}
+
 public class DeskForm : Form
 {
     public const string Home = "http://127.0.0.1:5077/";
@@ -433,7 +654,9 @@ public class DeskForm : Form
     static readonly string Data = Path.Combine(Root, "data");
 
     public readonly WebView2 Desk = new WebView2();
-    public readonly Panel Side = new Panel();
+    public readonly Deck Side = new Deck();
+    public SideForm Extra;     // 새 창. 처음 쓸 때 만든다
+    int mode, mode2, cols = 1;   // 옆 칸과 새 창의 배치, 지금 옆 칸이 한 줄에 놓은 수
     public readonly Splitter Grip = new Splitter();
     public readonly Site[] Sites =
     {
@@ -462,8 +685,7 @@ public class DeskForm : Form
     Site cinema;               // 영상을 전체 화면으로 보는 칸
     DockStyle sideDock;
     bool ownFull;              // 영상 때문에 창을 전체 화면으로 바꿨는지
-    List<Site> together;       // "넓게"를 누르기 전에 켜져 있던 것
-    int retry, sideWidth = 460;   // 폭은 화면 배율을 뺀 값
+    int retry, sideWidth = 460, wide = 900, broad = 1618;   // 폭은 화면 배율을 뺀 값. 차례로 한 줄에 하나, 둘, 셋 이상일 때
 
     public DeskForm()
     {
@@ -486,31 +708,25 @@ public class DeskForm : Form
         for (int i = Sites.Length - 1; i >= 0; i--)
         {
             Site site = Sites[i];
-            Row(site.Bar, 5);
+            Row(site.Bar, 25, 11, 11, 17, 20, 16);
             Button name = AddButton(site.Bar, site.Name, site.Name + " 첫 화면으로", delegate { Go(site, site.Home); });
             name.Font = new Font(Font, FontStyle.Bold);
             AddButton(site.Bar, "←", "뒤로", delegate { if (Live(site) && site.View.CanGoBack) site.View.GoBack(); });
             AddButton(site.Bar, "↻", "새로고침", delegate { if (Live(site)) site.View.Reload(); });
             AddButton(site.Bar, "넓게", "이것만 보기 또는 함께 보기", delegate { Solo(site); });
+            site.Move = AddButton(site.Bar, "새 창", site.Name + " 새 창으로 옮기기 또는 되돌리기", delegate { Try(delegate { site.Away = !site.Away; }); });
             AddButton(site.Bar, "닫기", site.Name + " 닫기", delegate { site.Open = false; Stack(); Tell(); });
+            site.Box.Visible = false;
             site.Box.Controls.Add(site.Bar);
-            site.Under.SplitterMoved += delegate
-            {
-                if (applying || Side.Height < 1) return;
-                // 나눠 보인 지금 높이를 그대로 기억해야 다른 경계선이 따라 움직이지 않는다
-                foreach (Site x in Sites) if (x.Open && x.Box.Dock == DockStyle.Top) x.Share = Math.Max(15, Math.Min(85, x.Box.Height * 100 / Side.Height));
-                Tell();
-            };
-            Side.Controls.Add(site.Under);   // 아래 것부터 더해야 위에서부터 차례로 쌓인다
-            Side.Controls.Add(site.Box);
         }
+        Side.Moved = Tell;
         foreach (Site v in Videos)
         {
             v.Box.Visible = false;
             v.Box.BackColor = Color.Black;
             Controls.Add(v.Box);   // 먼저 더한 것이 맨 위에 놓인다
         }
-        // 나중에 더한 것이 먼저 자리를 잡는다: 세로 칸 → 경계선 → 나머지
+        // 나중에 더한 것이 먼저 자리를 잡는다: 옆 칸 → 경계선 → 나머지
         Controls.Add(Desk);
         Controls.Add(wait);
         Controls.Add(Grip);
@@ -518,7 +734,7 @@ public class DeskForm : Form
         SetSide("right");
         Paint2();
 
-        Grip.SplitterMoved += delegate { if (!applying && Side.Visible) { sideWidth = (int)Math.Round(Side.Width / Native.Scale(this)); Tell(); } };
+        Grip.SplitterMoved += delegate { if (!applying && Side.Visible) { int w = (int)Math.Round(Side.Width / Native.Scale(this)); if (cols > 2) broad = Deck.Keep(w, Deck.Pair, 3600); else if (cols == 2) wide = Deck.Keep(w, Deck.Pair, 2400); else sideWidth = Limit(w); Fit(); Tell(); } };
         Resize += delegate { Fit(); Cover(); };
         Desk.KeyDown += OnKey;
         Desk.Resize += delegate { Video(); };
@@ -530,15 +746,15 @@ public class DeskForm : Form
         clock.Start();
         Load += delegate { Start(); };
         FormClosing += delegate { SaveBounds(); };
-        FormClosed += delegate { closed = true; Taskbar.Restore(); };
+        FormClosed += delegate { closed = true; Taskbar.Restore(); if (Extra != null) Extra.Dispose(); };
     }
 
-    static void Row(TableLayoutPanel t, int n)
+    static void Row(TableLayoutPanel t, params int[] parts)
     {
         t.Dock = DockStyle.Top;
-        t.ColumnCount = n;
+        t.ColumnCount = parts.Length;
         t.RowCount = 1;
-        for (int i = 0; i < n; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / n));
+        foreach (int p in parts) t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, p));
     }
 
     static Button AddButton(TableLayoutPanel to, string text, string name, EventHandler click)
@@ -549,7 +765,7 @@ public class DeskForm : Form
         b.Dock = DockStyle.Fill;
         b.FlatStyle = FlatStyle.Flat;
         b.FlatAppearance.BorderSize = 0;
-        b.Margin = Padding.Empty;
+        b.Margin = b.Padding = Padding.Empty;
         b.Click += click;
         to.Controls.Add(b);
         return b;
@@ -586,61 +802,110 @@ public class DeskForm : Form
 
     public static int Limit(int css) { return Math.Max(320, Math.Min(900, css)); }
 
-    /// <summary>위쪽 칸들의 높이를 정한다. 여럿을 켜서 맨 아래 칸이 너무 얇아지면 비율대로 줄인다.</summary>
-    void Share()
+    List<Site> Lit(bool away)
     {
-        int n = 0, sum = 0;
-        foreach (Site x in Sites) if (x.Open && x.Box.Dock == DockStyle.Top) { n++; sum += x.Share; }
-        int room = 100 * n / (n + 1);
-        foreach (Site x in Sites)
-            if (x.Open && x.Box.Dock == DockStyle.Top) x.Box.Height = sum <= 90 ? Side.Height * x.Share / 100 : Side.Height * x.Share / sum * room / 100;
+        List<Site> on = new List<Site>();
+        foreach (Site x in Sites) if (x.Open && x.Away == away) on.Add(x);
+        return on;
     }
 
-    /// <summary>켜진 것만 위에서부터 쌓는다. 맨 아래 것이 남은 높이를 모두 쓴다.</summary>
+    /// <summary>켜진 것만 본창의 옆 칸과 새 창에 늘어놓는다.</summary>
     public void Stack()
     {
-        if (cinema != null) { if (cinema.Open) return; Cinema(cinema, false); return; }
-        List<Site> on = new List<Site>();
-        foreach (Site x in Sites) if (x.Open) on.Add(x);
-        Side.Visible = on.Count > 0;
-        Grip.Visible = on.Count > 0;
+        if (cinema != null) { if (cinema.Open && !cinema.Away) return; Cinema(cinema, false); return; }
+        if (Extra != null && Extra.Movie != null && !(Extra.Movie.Open && Extra.Movie.Away)) { Movie(Extra.Movie, false); return; }
+        List<Site> main = Lit(false), away = Lit(true);
+        Side.Mode = mode;
+        Side.Visible = Grip.Visible = main.Count > 0;
         Fit();
-        applying = true;
-        Side.SuspendLayout();
-        foreach (Site x in Sites)
+        if (away.Count > 0)
         {
-            int n = on.IndexOf(x);
-            bool last = n == on.Count - 1;
-            x.Under.Visible = n >= 0 && !last;
-            x.Box.Visible = n >= 0;
-            x.Under.Dock = DockStyle.Top;
-            x.Box.Dock = last ? DockStyle.Fill : DockStyle.Top;
+            MakeExtra();
+            if (!Extra.Visible)
+            {
+                Extra.Show();
+                if (Screen.FromControl(Extra).DeviceName != Screen.FromControl(this).DeviceName) Activate();   // 다른 모니터면 쓰던 창을 그대로 쓴다
+            }
+            else if (Extra.WindowState == FormWindowState.Minimized && away.Count > Extra.Deck.On.Count) Native.Front(Extra.Handle);
+            Extra.Deck.Set(away, mode2);
         }
-        Share();
-        Side.ResumeLayout(true);
-        applying = false;
+        Side.Set(main, mode);
+        if (away.Count == 0 && Extra != null && Extra.Visible) { Extra.Deck.Set(away, mode2); Extra.Spot.Set(false); Extra.Hide(); Cover(); }
         foreach (Site x in Sites)
         {
-            if (x.Open && x.View == null) Load2(x);
+            x.Move.Text = x.Away ? "합치기" : "새 창";
+            if (x.Open && x.View == null && env != null) Load2(x);
             if (!Live(x)) continue;
             x.View.CoreWebView2.IsMuted = !x.Open;
             if (!x.Open) Pause(x);
         }
     }
 
+    void MakeExtra()
+    {
+        if (Extra != null) return;
+        string place = "";
+        try { place = File.ReadAllText(Path.Combine(Data, "window2.txt")).Trim(); } catch (Exception) { }   // 처음이면 기본 자리
+        Extra = new SideForm(this, place);
+        Extra.Deck.Col = col2;
+        Extra.Deck.Row = row2;
+        Extra.Deck.Moved = Tell;
+        Extra.FormClosing += delegate(object s, FormClosingEventArgs e)
+        {
+            if (e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true;   // 만들어 둔 창을 다시 쓰고, 그 안의 칸만 닫는다
+            foreach (Site x in Sites) if (x.Away) x.Open = false;
+            Stack();
+            Tell();
+        };
+        Paint2();
+    }
+    int col2 = 50, row2 = 50;
+
+    /// <summary>사용자가 고른 배치를 해 본다. 모니터나 창에 들어가지 않으면 되돌리고 까닭을 알린다.</summary>
+    public bool Try(Action change)
+    {
+        bool[] open = new bool[Sites.Length], away = new bool[Sites.Length];
+        for (int i = 0; i < Sites.Length; i++) { open[i] = Sites[i].Open; away[i] = Sites[i].Away; }
+        int n = Lit(false).Count, m = Lit(true).Count;
+        int g = mode, g2 = mode2;
+        change();
+        float k = Native.Scale(this);
+        string why = Deck.Refuse(Lit(false).Count, n, mode, g, (int)(Most(ClientSize.Width, k) / k), (int)(ClientSize.Height / k), (int)(Most(Screen.FromControl(this).WorkingArea.Width, k) / k), false);
+        if (why == null && (Lit(true).Count > m || mode2 != g2))
+        {
+            MakeExtra();
+            float q = Native.Scale(Extra);
+            Size s = Extra.Room();
+            why = Deck.Refuse(Lit(true).Count, m, mode2, g2, (int)(s.Width / q), (int)(s.Height / q), (int)(Screen.FromControl(Extra).WorkingArea.Width / q), true);
+        }
+        if (why != null)
+        {
+            for (int i = 0; i < Sites.Length; i++) { Sites[i].Open = open[i]; Sites[i].Away = away[i]; }
+            mode = g;
+            mode2 = g2;
+            BeginInvoke((Action)delegate { Warn(why); });
+        }
+        Stack();
+        Tell();
+        return why == null;
+    }
+
+    protected virtual void Warn(string why) { MessageBox.Show(this, why, "Home Desk", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+
     void Solo(Site site)
     {
-        List<Site> on = new List<Site>();
-        foreach (Site x in Sites) if (x.Open) on.Add(x);
-        if (on.Count > 1)
+        Deck d = site.Box.Parent as Deck;
+        if (d == null) return;
+        if (d.On.Count > 1)
         {
-            together = on;
-            foreach (Site x in on) x.Open = x == site;
+            d.Together = new List<Site>(d.On);
+            foreach (Site x in d.Together) x.Open = x == site;
         }
-        else if (together != null)
+        else if (d.Together != null)
         {
-            foreach (Site x in together) x.Open = true;
-            together = null;
+            foreach (Site x in d.Together) if (x.Away == site.Away) x.Open = true;
+            d.Together = null;
         }
         else return;
         Stack();
@@ -723,6 +988,7 @@ public class DeskForm : Form
     /// <summary>영상의 전체 화면 단추: 그 칸만 모니터 전체로 편다. 끝내면 원래 배치로 돌아온다.</summary>
     public void Cinema(Site site, bool on)
     {
+        if (Extra != null && (on ? site.Away && Array.IndexOf(Sites, site) >= 0 : Extra.Movie == site)) { Movie(site, on); return; }
         if (on ? cinema != null : cinema != site) return;
         if (Array.IndexOf(Videos, site) >= 0)
         {
@@ -745,17 +1011,17 @@ public class DeskForm : Form
         Desk.Visible = !on && !wait.Visible;
         if (on) foreach (Site v in Videos) v.Box.Visible = false;
         Grip.Visible = !on;
-        site.Bar.Visible = !on;
         if (on)
         {
             sideDock = Side.Dock;
-            foreach (Site x in Sites) { x.Under.Visible = false; x.Box.Visible = x == site; }
-            site.Box.Dock = DockStyle.Fill;
+            Side.Only = site;
             Side.Dock = DockStyle.Fill;
             Side.BringToFront();
+            Side.Arrange();
         }
         else
         {
+            Side.Only = null;
             Side.Dock = sideDock;
             Side.SendToBack();
         }
@@ -770,23 +1036,33 @@ public class DeskForm : Form
         }
     }
 
+    /// <summary>새 창에 있는 칸의 영상 전체 화면.</summary>
+    void Movie(Site site, bool on)
+    {
+        if (on ? Extra.Movie != null : Extra.Movie != site) return;
+        Extra.Movie = Extra.Deck.Only = on ? site : null;
+        Extra.Deck.Arrange();
+        if (on && !Extra.Spot.Full) { Extra.Own = true; Extra.Spot.Set(true); }
+        if (on) return;
+        if (Extra.Own) { Extra.Own = false; Extra.Spot.Set(false); }
+        Stack();
+    }
+
+    /// <summary>옆 칸이 쓸 수 있는 가장 넓은 폭. 창의 60%까지, 넓은 창이면 Home Desk에 900을 남기고 모두.</summary>
+    static int Most(int width, float k) { return Math.Max(width * 6 / 10, width - (int)(900 * k)); }
+
     void Fit()
     {
         if (cinema != null || applying || WindowState == FormWindowState.Minimized) return;
         applying = true;
         float k = Native.Scale(this);
+        int max = Most(ClientSize.Width, k), slim = (int)(320 * k);
+        cols = Deck.Cols(Lit(false).Count, mode, max, k);
+        int need = cols > 1 ? (int)(Deck.Need(cols) * k) : slim, want = cols > 2 ? broad : cols == 2 ? wide : sideWidth;
         Grip.Width = Math.Max(5, (int)(6 * k));
-        Grip.MinSize = (int)(320 * k);
+        Grip.MinSize = need;
         Grip.MinExtra = (int)(420 * k);
-        Side.Width = Math.Max((int)(320 * k), Math.Min((int)(sideWidth * k), ClientSize.Width * 6 / 10));
-        foreach (Site x in Sites)
-        {
-            x.Bar.Height = (int)(32 * k);
-            x.Under.Height = Grip.Width;
-            x.Under.MinSize = (int)(140 * k);
-            x.Under.MinExtra = (int)(140 * k);
-        }
-        Share();
+        Side.Width = Math.Max(need, Math.Min((int)(want * k), max));
         applying = false;
     }
 
@@ -865,11 +1141,12 @@ public class DeskForm : Form
     void Paint2()
     {
         Color back = dark ? Color.FromArgb(31, 31, 34) : Color.White, ink = dark ? Color.FromArgb(238, 238, 240) : Color.FromArgb(31, 31, 35);
-        Side.BackColor = back;
+        Color line = dark ? Color.FromArgb(58, 58, 63) : Color.FromArgb(201, 201, 205);
+        Side.Tone(back, line);
+        if (Extra != null) { Extra.BackColor = back; Extra.Deck.Tone(back, line); Native.DarkTitle(Extra.Handle, dark); }
         foreach (Site x in Sites)
         {
             x.Bar.BackColor = x.Box.BackColor = back;
-            x.Under.BackColor = dark ? Color.FromArgb(58, 58, 63) : Color.FromArgb(201, 201, 205);
             foreach (Control b in x.Bar.Controls) { b.BackColor = back; b.ForeColor = ink; }
         }
         if (IsHandleCreated) Native.DarkTitle(Handle, dark);
@@ -887,6 +1164,8 @@ public class DeskForm : Form
     {
         if (e.KeyCode != Keys.F11) return;
         e.Handled = true;
+        Control c = s as Control;
+        if (Extra != null && c != null && c.FindForm() == Extra) { if (Extra.Movie == null) { Extra.Spot.Set(!Extra.Spot.Full); Cover(); } return; }
         if (cinema != null) return;   // 영상 전체 화면은 Esc로 끝낸다
         Full(!spot.Full);
     }
@@ -907,7 +1186,11 @@ public class DeskForm : Form
     bool closed;
     void Cover()
     {
-        if (!closed) Taskbar.Hide(spot.Full && WindowState != FormWindowState.Minimized ? Screen.FromControl(this).DeviceName : null);
+        if (closed) return;
+        List<string> on = new List<string>();
+        if (spot.Full && WindowState != FormWindowState.Minimized) on.Add(Screen.FromControl(this).DeviceName);
+        if (Extra != null && Extra.Visible && Extra.Spot.Full && Extra.WindowState != FormWindowState.Minimized) on.Add(Screen.FromControl(Extra).DeviceName);
+        Taskbar.Hide(on.ToArray());
     }
 
     void SendWindows()
@@ -915,7 +1198,7 @@ public class DeskForm : Form
         if (WindowState == FormWindowState.Minimized || Desk.CoreWebView2 == null) return;
         try
         {
-            string now = Shell.List();
+            string now = Shell.List(Handle);
             if (now == listed) return;
             listed = now;
             Desk.CoreWebView2.PostWebMessageAsJson("{\"wins\":" + now + "}");
@@ -1008,7 +1291,7 @@ public class DeskForm : Form
         string op = m.TryGetValue("op", out v) ? v as string : null;
         if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; Paint2(); }
         if (op == "offline") Task.Run((Func<bool>)EnsureServer);
-        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") Text = ((string)v).Trim();
+        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); }
         if (op == "full") Full(m.TryGetValue("on", out v) && v is bool && (bool)v);
         if (op == "close-app") BeginInvoke((Action)Close);
         if (op == "shell" && m.TryGetValue("name", out v))
@@ -1044,29 +1327,70 @@ public class DeskForm : Form
         if (m.TryGetValue("every", out v) && v is int) every = Math.Max(0, (int)v);
         if (m.TryGetValue("side", out v) && v is string) SetSide((string)v);
         if (m.TryGetValue("width", out v) && v is int) sideWidth = Limit((int)v);
+        if (m.TryGetValue("wide", out v) && v is int) wide = Deck.Keep((int)v, Deck.Pair, 2400);
+        if (m.TryGetValue("broad", out v) && v is int) broad = Deck.Keep((int)v, Deck.Pair, 3600);
         Dictionary<string, object> w = m.TryGetValue("shares", out v) ? v as Dictionary<string, object> : null;
         if (w != null) foreach (Site x in Sites) if (w.TryGetValue(x.Id, out v) && v is int) x.Share = Math.Max(15, Math.Min(85, (int)v));
-        Site to = m.TryGetValue("pane", out v) ? Find(v as string) : null;
-        if (to != null && m.TryGetValue("url", out v) && v is string) { fresh = DateTime.Now; Go(to, (string)v); }
-        System.Collections.IEnumerable on = m.TryGetValue("open", out v) && !(v is string) ? v as System.Collections.IEnumerable : null;
-        if (on != null)
+        int[] cut = Cuts(m);
+        if (cut != null)
         {
-            foreach (Site x in Sites) x.Open = false;
-            foreach (object id in on) { Site x = Find(id as string); if (x != null) x.Open = true; }
+            Side.Col = cut[0]; Side.Row = cut[1]; col2 = cut[2]; row2 = cut[3];
+            if (Extra != null) { Extra.Deck.Col = col2; Extra.Deck.Row = row2; }
         }
-        Stack();
+        Site to = m.TryGetValue("pane", out v) ? Find(v as string) : null;
+        string url = m.TryGetValue("url", out v) ? v as string : null;
+        HashSet<string> on = Ids(m, "open"), away = Ids(m, "away");
+        int a = m.TryGetValue("layout", out v) ? Array.IndexOf(Deck.Modes, v as string) : -1, b = m.TryGetValue("layout2", out v) ? Array.IndexOf(Deck.Modes, v as string) : -1;
+        Action change = delegate
+        {
+            foreach (Site x in Sites)
+            {
+                if (on != null) x.Open = on.Contains(x.Id);
+                if (away != null) x.Away = away.Contains(x.Id);
+            }
+            if (a >= 0) mode = a;
+            if (b >= 0) mode2 = b;
+        };
+        bool ok = true;
+        if (m.TryGetValue("ask", out v) && v is bool && (bool)v) ok = Try(change);   // 사용자가 방금 고른 것만 막는다. 켤 때는 들어가는 만큼 맞춰 놓는다
+        else { change(); Stack(); }
+        if (ok && to != null && url != null) { fresh = DateTime.Now; Go(to, url); }
+    }
+
+    static HashSet<string> Ids(Dictionary<string, object> m, string key)
+    {
+        object v;
+        System.Collections.IEnumerable all = m.TryGetValue(key, out v) && !(v is string) ? v as System.Collections.IEnumerable : null;
+        if (all == null) return null;
+        HashSet<string> ids = new HashSet<string>();
+        foreach (object x in all) if (x is string) ids.Add((string)x);
+        return ids;
+    }
+
+    /// <summary>좌우 2열의 나눔(%): 본창 세로선, 본창 가로선, 새 창 세로선, 새 창 가로선.</summary>
+    static int[] Cuts(Dictionary<string, object> m)
+    {
+        object v;
+        System.Collections.IList all = m.TryGetValue("cuts", out v) ? v as System.Collections.IList : null;
+        if (all == null || all.Count != 4) return null;
+        int[] n = new int[4];
+        for (int i = 0; i < 4; i++) if (!(all[i] is int)) return null; else n[i] = Deck.Keep((int)all[i], 10, 90);
+        return n;
     }
 
     void Tell()
     {
+        if (Extra != null) { col2 = Extra.Deck.Col; row2 = Extra.Deck.Row; }
         if (Desk.CoreWebView2 == null) return;
-        string on = "", shares = "";
+        string on = "", away = "", shares = "";
         foreach (Site x in Sites)
         {
             if (x.Open) on += (on == "" ? "" : ",") + "\"" + x.Id + "\"";
+            if (x.Away) away += (away == "" ? "" : ",") + "\"" + x.Id + "\"";
             shares += (shares == "" ? "" : ",") + "\"" + x.Id + "\":" + x.Share;
         }
-        Desk.CoreWebView2.PostWebMessageAsJson("{\"threads\":{\"open\":[" + on + "],\"width\":" + sideWidth + ",\"shares\":{" + shares + "}}}");
+        Desk.CoreWebView2.PostWebMessageAsJson("{\"threads\":{\"open\":[" + on + "],\"away\":[" + away + "],\"layout\":\"" + Deck.Modes[mode] + "\",\"layout2\":\"" + Deck.Modes[mode2]
+            + "\",\"width\":" + sideWidth + ",\"wide\":" + wide + ",\"broad\":" + broad + ",\"cuts\":[" + Side.Col + "," + Side.Row + "," + col2 + "," + row2 + "],\"shares\":{" + shares + "}}}");
     }
 
     static void OpenOutside(string uri)
@@ -1093,6 +1417,7 @@ public class DeskForm : Form
         {
             Directory.CreateDirectory(Data);
             File.WriteAllText(Path.Combine(Data, "window.txt"), spot.Save());
+            if (Extra != null) File.WriteAllText(Path.Combine(Data, "window2.txt"), Extra.Spot.Save());
         }
         catch (Exception x) { Log("창 자리를 저장하지 못했습니다: " + x.Message); }
     }
@@ -1115,7 +1440,11 @@ static class Program
             {
                 Process me = Process.GetCurrentProcess();
                 foreach (Process p in Process.GetProcessesByName(me.ProcessName))
-                    if (p.Id != me.Id && Native.Main(p) != IntPtr.Zero) Native.Front(Native.Main(p));
+                {
+                    if (p.Id == me.Id) continue;
+                    List<Win> all = Raiser.Windows(false);   // 맨 앞의 것부터이므로 거꾸로 꺼내야 앞뒤가 그대로다
+                    for (int i = all.Count - 1; i >= 0; i--) if (all[i].Pid == p.Id) Native.Front(all[i].Id);
+                }
                 return;
             }
             Application.EnableVisualStyles();

@@ -14,7 +14,7 @@ DEFAULTS = {
         "kinds": [{"id": "work", "name": "업무", "color": "#2b62c9", "words": ["회의", "미팅", "계약"]}, {"id": "due", "name": "마감·출간", "color": "#c2541c", "words": ["마감", "출간", "등록", "납품"]},
                   {"id": "own", "name": "개인", "color": "#2f7d5b", "words": []}, {"id": "fest", "name": "기념일", "color": "#a63d78", "words": ["생일", "기념일"]}],
         "calendars": [],
-        "threads": {"keywords": ["전자책", "오디오북", "세계문학"], "accounts": [], "side": "right", "bot": "gemini", "width": 460, "every": 600, "open": ["threads", "gemini"], "shares": {"threads": 55, "gemini": 50}},
+        "threads": {"keywords": ["전자책", "오디오북", "세계문학"], "accounts": [], "side": "right", "width": 460, "every": 600, "open": ["threads", "gemini"], "shares": {"threads": 55, "gemini": 50}},
         "bg": {"files": [], "now": "", "daily": False, "dim": 10, "glass": 62},
     },
     "bookmarks": {"tabs": [{"id": "t%d" % i, "name": n, "items": []} for i, n in

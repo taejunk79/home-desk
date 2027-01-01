@@ -88,9 +88,8 @@ def clean_pos(p):
     return out
 
 
-BOTS = ("gemini", "claude", "chatgpt")  # 세로 칸에는 이 가운데 고른 하나만 띄운다
-SIDE = ("threads",) + BOTS
-PANES = {"threads": 460, "gemini": 620, "claude": 620, "chatgpt": 620, "youtube": 620, "netflix": 760}  # 크롬으로 나란히 열 때의 폭. 세로 칸에는 SIDE만 띄운다
+SIDE = ("threads", "gemini", "claude", "chatgpt")  # 옆 칸과 새 창에 띄울 수 있는 것
+PANES = {"threads": 460, "gemini": 620, "claude": 620, "chatgpt": 620, "youtube": 620, "netflix": 760}  # 크롬으로 나란히 열 때의 폭. 옆 칸에는 SIDE만 띄운다
 ART = ("art:dawn", "art:nightsea", "art:forest", "art:dune", "art:paper", "art:ink")  # web/bg의 기본 그림
 SITES = {"threads": "https://www.threads.com/", "gemini": "https://gemini.google.com/app", "claude": "https://claude.ai/new", "chatgpt": "https://chatgpt.com/", "youtube": "https://www.youtube.com/", "netflix": "https://www.netflix.com/browse"}
 
@@ -121,14 +120,13 @@ def set_settings(q):
         if "kinds" in q:
             s["kinds"] = [{"id": str(k.get("id") or store.new_id())[:20], "name": str(k["name"]).strip()[:20] or "종류", "color": color(k.get("color")), "words": words(k.get("words", []))} for k in q["kinds"][:12]]
         if "threads" in q:
-            opened = q["threads"].get("open") or []
-            bot = q["threads"].get("bot")
-            if bot not in BOTS:
-                bot = next((k for k in BOTS if k in opened), "gemini")
-            s["threads"] = {"side": "left" if q["threads"].get("side") == "left" else "right", "width": int(num(q["threads"].get("width", 460), 320, 900)),
-                            "bot": bot, "open": [k for k in ("threads", bot) if k in opened],
-                            "shares": {k: int(num((q["threads"].get("shares") or {}).get(k, 50), 15, 85)) for k in SIDE}, "every": int(num(q["threads"].get("every", 600), 0, 3600)), "keywords": words(q["threads"].get("keywords", [])),
-                            "accounts": [a.lstrip("@") for a in words(q["threads"].get("accounts", [])) if re.fullmatch(r"@?[\w.]+", a)]}
+            t = q["threads"]
+            s["threads"] = {"side": "left" if t.get("side") == "left" else "right", "width": int(num(t.get("width", 460), 320, 900)), "wide": int(num(t.get("wide", 900), 806, 2400)), "broad": int(num(t.get("broad", 1618), 806, 3600)),
+                            "open": [k for k in SIDE if k in (t.get("open") or [])], "away": [k for k in SIDE if k in (t.get("away") or [])],
+                            **{k: t[k] if t.get(k) in ("stack", "grid", "row") else "stack" for k in ("layout", "layout2")},
+                            "cuts": [int(num(x, 10, 90)) for x in (t.get("cuts") or [50] * 4)[:4]],
+                            "shares": {k: int(num((t.get("shares") or {}).get(k, 50), 15, 85)) for k in SIDE}, "every": int(num(t.get("every", 600), 0, 3600)), "keywords": words(t.get("keywords", [])),
+                            "accounts": [a.lstrip("@") for a in words(t.get("accounts", [])) if re.fullmatch(r"@?[\w.]+", a)]}
         store.save("settings", s)
     return public_settings()
 

@@ -401,8 +401,12 @@ class Dock(unittest.TestCase):
         self.assertEqual((w.r[2], w.r[1], 9 in w.r), ((0, 0, 1940, 1392), (1940, 0, 2560, 1392), False))
         s = server.set_settings({"threads": {"open": ["gemini", "이상한값"], "shares": {"threads": 40}, "width": 500}})["threads"]
         self.assertEqual((s["open"], s["shares"], s["width"]), (["gemini"], {"threads": 40, "gemini": 50, "claude": 50, "chatgpt": 50}, 500))
-        s = server.set_settings({"threads": {"bot": "claude", "open": ["threads", "gemini", "claude"]}})["threads"]
-        self.assertEqual((s["bot"], s["open"]), ("claude", ["threads", "claude"]))
+        self.assertEqual((s["away"], s["layout"], s["layout2"], s["wide"], s["cuts"]), ([], "stack", "stack", 900, [50, 50, 50, 50]))
+        s = server.set_settings({"threads": {"bot": "claude", "open": ["chatgpt", "threads", "gemini", "claude"], "away": ["claude", "이상한값"], "layout": "row", "layout2": "이상한값", "wide": 1200, "broad": 1700, "cuts": [40, 60, 50, 50]}})["threads"]
+        self.assertEqual((s["open"], s["away"], s["layout"], s["layout2"], s["wide"], s["broad"], s["cuts"]), (["threads", "gemini", "claude", "chatgpt"], ["claude"], "row", "stack", 1200, 1700, [40, 60, 50, 50]))
+        self.assertNotIn("bot", s)
+        with self.assertRaises(ValueError):
+            server.set_settings({"threads": {"wide": 500}})
 
     def test_background(self):
         import base64
