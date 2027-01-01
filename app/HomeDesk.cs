@@ -1,0 +1,1128 @@
+﻿// Home Desk 독립 창. 왼쪽(또는 오른쪽) 세로 칸에 Threads와 고른 AI(Gemini·Claude·ChatGPT)를 위아래로, 나머지에 Home Desk를 띄운다.
+// YouTube와 Netflix는 Home Desk의 영상 카드 자리에 맞춰 얹는다.
+// 설치할 때 이 PC에 들어 있는 .NET Framework 컴파일러로 만들므로 C# 5 문법만 쓴다.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
+[assembly: AssemblyTitle("Home Desk")]
+[assembly: AssemblyProduct("Home Desk")]
+[assembly: AssemblyVersion("2.10.1.0")]
+
+static class Native
+{
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+
+    public static float Scale(Control c)
+    {
+        try { uint d = GetDpiForWindow(c.Handle); return d == 0 ? 1f : d / 96f; }
+        catch (Exception) { return 1f; }
+    }
+    public static void DarkTitle(IntPtr h, bool dark)
+    {
+        try { int v = dark ? 1 : 0; DwmSetWindowAttribute(h, 20, ref v, 4); } catch (Exception) { }
+    }
+    /// <summary>Home Desk 본창을 찾는다.</summary>
+    public static IntPtr Main(Process p) { return p.MainWindowHandle; }   // 이름을 바꿀 수 있으므로 제목으로 찾지 않는다
+    public static void Front(IntPtr h)
+    {
+        if (IsIconic(h)) ShowWindow(h, 9);
+        SetForegroundWindow(h);
+    }
+}
+
+/// <summary>
+/// Windows 작업 표시줄. 다른 프로그램이 앞에 나오면 Windows가 작업 표시줄을 전체 화면 위로 다시 올리므로, 전체 화면인 동안에는 그 모니터의 것을 감춘다.
+/// Windows 설정은 바꾸지 않으며, 전체 화면을 끝내거나 프로그램이 꺼지면 다시 보인다(갑자기 꺼지면 서버가 되살린다).
+/// </summary>
+public static class Taskbar
+{
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int L, T, R, B; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
+    static bool used;
+
+    static List<IntPtr> All()
+    {
+        List<IntPtr> all = new List<IntPtr>();
+        foreach (string c in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
+            for (IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, c, null); h != IntPtr.Zero && all.Count < 16; h = FindWindowEx(IntPtr.Zero, h, c, null)) all.Add(h);
+        return all;
+    }
+
+    /// <summary>screen: 감출 모니터의 이름. null이면 모두 보인다.</summary>
+    public static void Hide(string screen)
+    {
+        if (screen == null && !used) return;
+        try
+        {
+            foreach (IntPtr h in All())
+            {
+                Box b;
+                bool hide = screen != null && GetWindowRect(h, out b) && Screen.FromRectangle(Rectangle.FromLTRB(b.L, b.T, b.R, b.B)).DeviceName == screen;
+                if (hide) used = true;
+                if (hide == IsWindowVisible(h)) ShowWindow(h, hide ? 0 : 8);
+            }
+            if (screen == null) used = false;
+        }
+        catch (Exception) { }
+    }
+
+    /// <summary>지난번에 갑자기 꺼져 감춰진 채 남았을 수도 있으므로 무조건 되살린다.</summary>
+    public static void Restore() { used = true; Hide(null); }
+}
+
+/// <summary>화면에 떠 있는 창 하나.</summary>
+public class Win
+{
+    public IntPtr Id;
+    public int Pid;
+    public string Exe = "", Title = "";
+}
+
+/// <summary>
+/// 즐겨찾기에서 켠 프로그램을 앞으로 꺼낸다. 실행은 뒤에서 도는 서버가 하므로, 어떤 프로그램은 Windows가 앞으로 나오는 것을 막아
+/// Home Desk 뒤에 열린다. 앞에 있는 이 창이 권한을 넘겨주고, 그래도 뒤에 남으면 직접 꺼낸다.
+/// </summary>
+public class Raiser
+{
+    delegate bool Each(IntPtr h, IntPtr p);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
+
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+    readonly HashSet<IntPtr> seen = new HashSet<IntPtr>(), done = new HashSet<IntPtr>();
+    readonly List<string> names = new List<string>();
+    DateTime until;
+
+    public Raiser()
+    {
+        timer.Interval = 250;
+        timer.Tick += delegate { Look(); };
+    }
+
+    /// <summary>누른 순간. 지금 떠 있는 창을 기억하고, 새로 켜질 프로그램이 앞으로 나올 수 있게 한다.</summary>
+    public void Begin()
+    {
+        try
+        {
+            seen.Clear();
+            done.Clear();
+            names.Clear();
+            foreach (Win w in Windows(false)) seen.Add(w.Id);
+            AllowSetForegroundWindow(-1);
+            until = DateTime.Now.AddSeconds(25);   // 켜지는 데 오래 걸리는 프로그램도 있다
+            timer.Start();
+        }
+        catch (Exception) { timer.Stop(); }
+    }
+
+    /// <summary>실행 파일 이름을 안다. 이미 켜져 있던 프로그램의 창도 꺼낼 수 있다.</summary>
+    public void Name(IEnumerable<string> exe)
+    {
+        foreach (string n in exe) if (!string.IsNullOrEmpty(n)) names.Add(n.ToLowerInvariant());
+    }
+
+    /// <summary>앞으로 꺼낼 창을 고른다. 새로 뜬 창이 먼저이고, 없으면 같은 프로그램의 떠 있던 창 가운데 맨 앞의 것.</summary>
+    public static Win Choose(List<Win> now, HashSet<IntPtr> seen, HashSet<IntPtr> done, List<string> names, int me, bool late)
+    {
+        Win fresh = null, old = null;
+        foreach (Win w in now)
+        {
+            if (w.Pid == me) continue;
+            bool mine = names.Contains(w.Exe);
+            if (!seen.Contains(w.Id))
+            {
+                if (!done.Contains(w.Id) && (fresh == null || mine && !names.Contains(fresh.Exe))) fresh = w;
+            }
+            else if (mine && old == null) old = w;
+        }
+        if (fresh != null) return fresh;
+        return late && done.Count == 0 ? old : null;   // 새 창이 뜰 틈을 잠깐 준 뒤에만
+    }
+
+    void Look()
+    {
+        try
+        {
+            if (DateTime.Now > until) { timer.Stop(); return; }
+            int pid, me = Process.GetCurrentProcess().Id;
+            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            if (pid != me) return;   // 이미 다른 창이 앞에 있다
+            Win w = Choose(Windows(true), seen, done, names, me, DateTime.Now > until.AddSeconds(-23.5));
+            if (w == null) return;
+            done.Add(w.Id);
+            Native.Front(w.Id);
+        }
+        catch (Exception) { timer.Stop(); }
+    }
+
+    /// <summary>작업 표시줄에 나오는 보통 창을 맨 앞의 것부터.</summary>
+    public static List<Win> Windows(bool withNames)
+    {
+        List<Win> all = new List<Win>();
+        EnumWindows(delegate(IntPtr h, IntPtr p)
+        {
+            int cloaked, pid;
+            if (h == GetShellWindow() || !IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero || GetWindowTextLength(h) == 0 || (GetWindowLong(h, -20) & 0x80) != 0) return true;
+            if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+            GetWindowThreadProcessId(h, out pid);
+            Win w = new Win();
+            w.Id = h;
+            w.Pid = pid;
+            StringBuilder t = new StringBuilder(300);
+            GetWindowText(h, t, 300);
+            w.Title = t.ToString();
+            if (withNames) try { using (Process x = Process.GetProcessById(pid)) w.Exe = x.ProcessName.ToLowerInvariant(); } catch (Exception) { }
+            all.Add(w);
+            return true;
+        }, IntPtr.Zero);
+        return all;
+    }
+}
+
+/// <summary>전체 화면일 때 아래 막대가 하는 일. Windows의 작업 표시줄은 건드리지 않고, 같은 기능을 불러 쓴다.</summary>
+public static class Shell
+{
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] static extern IntPtr GetClassLongPtr(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern bool LockWorkStation();
+    static readonly Dictionary<IntPtr, string> icons = new Dictionary<IntPtr, string>();
+
+    static readonly Dictionary<string, string> pages = new Dictionary<string, string>
+    {
+        { "settings", "ms-settings:" }, { "net", "ms-settings:network" }, { "bluetooth", "ms-settings:bluetooth" }, { "sound", "ms-settings:sound" }, { "files", "explorer.exe" },
+    };
+    static readonly Dictionary<string, byte[]> keys = new Dictionary<string, byte[]>
+    {
+        { "start", new byte[] { 0x5B } }, { "quick", new byte[] { 0x5B, 0x41 } },   // Win, Win+A
+    };
+
+    /// <summary>정해 둔 것만 실행한다. 모르는 이름이면 아무것도 하지 않는다.</summary>
+    public static string Plan(string name)
+    {
+        if (name == null) return "";
+        if (pages.ContainsKey(name)) return pages[name];
+        if (keys.ContainsKey(name)) return "key";
+        return name == "lock" || name == "sleep" || name == "restart" || name == "shutdown" ? "power" : "";
+    }
+
+    public static void Do(string name)
+    {
+        string plan = Plan(name);
+        if (plan == "") return;
+        if (plan == "key")
+        {
+            foreach (byte k in keys[name]) keybd_event(k, 0, 0, UIntPtr.Zero);
+            for (int i = keys[name].Length - 1; i >= 0; i--) keybd_event(keys[name][i], 0, 2, UIntPtr.Zero);
+        }
+        else if (plan == "power")
+        {
+            if (name == "lock") LockWorkStation();
+            else if (name == "sleep") Application.SetSuspendState(PowerState.Suspend, false, false);
+            else Run(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), name == "restart" ? "/r /t 0" : "/s /t 0");   // 저장하지 않은 문서가 있으면 Windows가 묻는다
+        }
+        else Run(plan, "");
+    }
+
+    static void Run(string file, string args)
+    {
+        bool page = file.StartsWith("ms-settings:");
+        if (file == "explorer.exe") file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), file);
+        ProcessStartInfo p = new ProcessStartInfo(file, args);
+        p.UseShellExecute = page;
+        p.CreateNoWindow = true;
+        Process.Start(p);
+    }
+
+    public static void Close(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }   // 그 창의 X 단추와 같다
+
+    /// <summary>창의 아이콘을 작은 그림으로. 없으면 빈 글자.</summary>
+    static string Picture(IntPtr h)
+    {
+        string got;
+        if (icons.TryGetValue(h, out got)) return got;
+        got = "";
+        try
+        {
+            IntPtr i = IntPtr.Zero;
+            foreach (int kind in new[] { 1, 2, 0 }) if (i == IntPtr.Zero) SendMessageTimeout(h, 0x7F, new IntPtr(kind), IntPtr.Zero, 2, 100, out i);
+            if (i == IntPtr.Zero) i = GetClassLongPtr(h, -14);
+            if (i == IntPtr.Zero) i = GetClassLongPtr(h, -34);
+            if (i != IntPtr.Zero)
+                using (Icon c = Icon.FromHandle(i))
+                using (Bitmap b = c.ToBitmap())
+                using (Bitmap s = new Bitmap(b, new Size(32, 32)))
+                using (MemoryStream m = new MemoryStream())
+                {
+                    s.Save(m, System.Drawing.Imaging.ImageFormat.Png);
+                    got = "data:image/png;base64," + Convert.ToBase64String(m.ToArray());
+                }
+        }
+        catch (Exception) { }
+        icons[h] = got;
+        return got;
+    }
+
+    /// <summary>켜진 창 목록. Home Desk는 뺀다.</summary>
+    public static string List()
+    {
+        int me = Process.GetCurrentProcess().Id;
+        List<object> all = new List<object>();
+        HashSet<IntPtr> alive = new HashSet<IntPtr>();
+        foreach (Win w in Raiser.Windows(true))
+        {
+            if (w.Pid == me) continue;
+            alive.Add(w.Id);
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["id"] = w.Id.ToInt64().ToString();
+            d["title"] = w.Title;
+            d["exe"] = w.Exe;
+            d["icon"] = Picture(w.Id);
+            all.Add(d);
+        }
+        foreach (IntPtr h in new List<IntPtr>(icons.Keys)) if (!alive.Contains(h)) icons.Remove(h);
+        return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(all);
+    }
+}
+
+/// <summary>창 하나의 전체 화면과 자리. 모니터가 여러 대면 지금 놓인 모니터를 쓴다.</summary>
+public class Spot
+{
+    readonly Form f;
+    FormWindowState before;
+    Rectangle old;
+    public bool Full;
+    public Spot(Form form) { f = form; }
+
+    public static Rectangle Part(Screen s, int left, int width)
+    {
+        Rectangle w = s.WorkingArea;
+        return new Rectangle(w.X + w.Width * left / 100, w.Y, w.Width * width / 100, w.Height);
+    }
+
+    /// <summary>최대화를 풀었을 때의 자리. 그 자리가 지금 모니터 밖이면 지금 모니터 안으로 잡는다.</summary>
+    Rectangle Normal()
+    {
+        if (f.WindowState == FormWindowState.Normal) return f.Bounds;
+        Rectangle r = f.RestoreBounds;
+        if (f.WindowState == FormWindowState.Minimized) return r;
+        Screen s = Screen.FromControl(f);
+        if (Screen.FromRectangle(r).DeviceName == s.DeviceName) return r;
+        Rectangle w = s.WorkingArea;
+        return new Rectangle(w.X + w.Width / 10, w.Y + w.Height / 10, w.Width * 8 / 10, w.Height * 8 / 10);
+    }
+
+    public void Set(bool on)
+    {
+        if (Full == on) return;
+        if (on)
+        {
+            Rectangle all = Screen.FromControl(f).Bounds;
+            old = Normal();
+            before = f.WindowState;
+            Full = true;
+            f.WindowState = FormWindowState.Normal;
+            f.FormBorderStyle = FormBorderStyle.None;
+            f.Bounds = all;
+        }
+        else
+        {
+            Full = false;
+            f.FormBorderStyle = FormBorderStyle.Sizable;
+            f.Bounds = old;
+            f.WindowState = before;
+        }
+    }
+
+    public string Save()
+    {
+        Rectangle r = Full ? old : Normal();
+        bool max = Full ? before == FormWindowState.Maximized : f.WindowState == FormWindowState.Maximized;
+        return r.X + "," + r.Y + "," + r.Width + "," + r.Height + "," + (max ? 1 : 0);
+    }
+
+    /// <summary>적어 둔 자리로 놓는다. 그 모니터가 지금 없으면 거짓.</summary>
+    public static bool Load(Form f, string line)
+    {
+        int[] a = new int[5];
+        string[] t = (line ?? "").Split(',');
+        if (t.Length != 5) return false;
+        for (int i = 0; i < 5; i++) if (!int.TryParse(t[i], out a[i])) return false;
+        Rectangle r = new Rectangle(a[0], a[1], a[2], a[3]);
+        foreach (Screen s in Screen.AllScreens)
+        {
+            Rectangle i = Rectangle.Intersect(s.WorkingArea, r);
+            if (i.Width < 200 || i.Height < 150) continue;
+            f.StartPosition = FormStartPosition.Manual;
+            f.Bounds = r;
+            f.WindowState = a[4] == 1 ? FormWindowState.Maximized : FormWindowState.Normal;
+            return true;
+        }
+        return false;
+    }
+}
+
+/// <summary>세로 칸에 띄우는 사이트 하나. 모델을 늘리려면 DeskForm.Sites에 한 줄을 더하고 web/app.js의 PANES에도 같은 이름으로 더한다.</summary>
+public class Site
+{
+    public readonly string Id, Name, Home;
+    readonly string[] hosts;
+    public bool Open;
+    public int Share;          // 아래에 다른 것이 있을 때 차지할 높이(%)
+    public WebView2 View;      // 처음 켤 때 만든다
+    public string Next;
+    public DateTime Left = DateTime.MaxValue;   // 닫은 때
+    public readonly Panel Box = new Panel();
+    public readonly Splitter Under = new Splitter();   // 아래 것과의 경계선
+    public readonly TableLayoutPanel Bar = new TableLayoutPanel();
+
+    public Site(string id, string name, string home, int share, params string[] hosts)
+    {
+        Id = id; Name = name; Home = home; Share = share; this.hosts = hosts;
+    }
+
+    /// <summary>세로 칸 안에서 열어도 되는 주소인지. "*.": 아래 주소까지 모두.</summary>
+    public bool Owns(string uri)
+    {
+        Uri u;
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out u) || u.Scheme != "https") return false;
+        string h = u.Host.ToLowerInvariant();
+        if (h.StartsWith("l.")) return false;   // 글에 걸린 바깥 링크
+        foreach (string d in hosts)
+            if (d.StartsWith("*.") ? h == d.Substring(2) || h.EndsWith(d.Substring(1)) : h == d) return true;
+        return false;
+    }
+}
+
+public class DeskForm : Form
+{
+    public const string Home = "http://127.0.0.1:5077/";
+    static readonly string Root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
+    static readonly string Data = Path.Combine(Root, "data");
+
+    public readonly WebView2 Desk = new WebView2();
+    public readonly Panel Side = new Panel();
+    public readonly Splitter Grip = new Splitter();
+    public readonly Site[] Sites =
+    {
+        new Site("threads", "Threads", "https://www.threads.com/", 55, "*.threads.com", "*.threads.net", "*.instagram.com", "*.facebook.com"),
+        new Site("gemini", "Gemini", "https://gemini.google.com/app", 50, "gemini.google.com", "gemini.google", "accounts.google.com", "accounts.google.co.kr", "accounts.youtube.com", "consent.google.com"),
+        new Site("claude", "Claude", "https://claude.ai/new", 50, "*.claude.ai", "*.claude.com", "accounts.google.com", "accounts.google.co.kr", "appleid.apple.com"),
+        new Site("chatgpt", "ChatGPT", "https://chatgpt.com/", 50, "*.chatgpt.com", "*.openai.com", "accounts.google.com", "accounts.google.co.kr", "accounts.youtube.com", "appleid.apple.com", "login.live.com", "login.microsoftonline.com"),
+    };
+    public readonly Site[] Videos =
+    {
+        new Site("youtube", "YouTube", "https://www.youtube.com/", 50, "*.youtube.com", "youtu.be", "accounts.google.com", "accounts.google.co.kr", "consent.google.com"),
+        new Site("netflix", "Netflix", "https://www.netflix.com/browse", 50, "*.netflix.com"),
+    };
+    readonly Raiser raiser = new Raiser();
+    readonly System.Windows.Forms.Timer windows = new System.Windows.Forms.Timer();   // 아래 막대의 창 목록
+    string listed = "";
+    readonly Label wait = new Label();
+    CoreWebView2Environment env;
+    readonly Spot spot;
+    bool dark, applying, asked;
+    Rectangle area;            // Home Desk 화면 안에서 영상 카드의 자리
+    bool showing;              // 대화상자 등에 가리지 않아 보여도 되는지
+    int every = 600;           // Threads를 새로 고치는 간격(초). 0이면 안 함
+    DateTime fresh = DateTime.Now;
+    readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
+    Site cinema;               // 영상을 전체 화면으로 보는 칸
+    DockStyle sideDock;
+    bool ownFull;              // 영상 때문에 창을 전체 화면으로 바꿨는지
+    List<Site> together;       // "넓게"를 누르기 전에 켜져 있던 것
+    int retry, sideWidth = 460;   // 폭은 화면 배율을 뺀 값
+
+    public DeskForm()
+    {
+        spot = new Spot(this);
+        Text = "Home Desk";
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(18, 18, 20);
+        MinimumSize = new Size(700, 500);
+        try { Icon = new Icon(Path.Combine(Root, "web", "homedesk.ico")); } catch (Exception) { }
+        LoadBounds();
+
+        wait.Text = "Home Desk를 여는 중입니다…";
+        wait.ForeColor = Color.Silver;
+        wait.TextAlign = ContentAlignment.MiddleCenter;
+        wait.Dock = DockStyle.Fill;
+        Desk.Dock = DockStyle.Fill;
+        Desk.Visible = false;
+        Side.Visible = false;
+        Grip.Visible = false;
+        for (int i = Sites.Length - 1; i >= 0; i--)
+        {
+            Site site = Sites[i];
+            Row(site.Bar, 5);
+            Button name = AddButton(site.Bar, site.Name, site.Name + " 첫 화면으로", delegate { Go(site, site.Home); });
+            name.Font = new Font(Font, FontStyle.Bold);
+            AddButton(site.Bar, "←", "뒤로", delegate { if (Live(site) && site.View.CanGoBack) site.View.GoBack(); });
+            AddButton(site.Bar, "↻", "새로고침", delegate { if (Live(site)) site.View.Reload(); });
+            AddButton(site.Bar, "넓게", "이것만 보기 또는 함께 보기", delegate { Solo(site); });
+            AddButton(site.Bar, "닫기", site.Name + " 닫기", delegate { site.Open = false; Stack(); Tell(); });
+            site.Box.Controls.Add(site.Bar);
+            site.Under.SplitterMoved += delegate
+            {
+                if (applying || Side.Height < 1) return;
+                // 나눠 보인 지금 높이를 그대로 기억해야 다른 경계선이 따라 움직이지 않는다
+                foreach (Site x in Sites) if (x.Open && x.Box.Dock == DockStyle.Top) x.Share = Math.Max(15, Math.Min(85, x.Box.Height * 100 / Side.Height));
+                Tell();
+            };
+            Side.Controls.Add(site.Under);   // 아래 것부터 더해야 위에서부터 차례로 쌓인다
+            Side.Controls.Add(site.Box);
+        }
+        foreach (Site v in Videos)
+        {
+            v.Box.Visible = false;
+            v.Box.BackColor = Color.Black;
+            Controls.Add(v.Box);   // 먼저 더한 것이 맨 위에 놓인다
+        }
+        // 나중에 더한 것이 먼저 자리를 잡는다: 세로 칸 → 경계선 → 나머지
+        Controls.Add(Desk);
+        Controls.Add(wait);
+        Controls.Add(Grip);
+        Controls.Add(Side);
+        SetSide("right");
+        Paint2();
+
+        Grip.SplitterMoved += delegate { if (!applying && Side.Visible) { sideWidth = (int)Math.Round(Side.Width / Native.Scale(this)); Tell(); } };
+        Resize += delegate { Fit(); Cover(); };
+        Desk.KeyDown += OnKey;
+        Desk.Resize += delegate { Video(); };
+        Desk.Move += delegate { Video(); };
+        windows.Interval = 1000;
+        windows.Tick += delegate { Cover(); SendWindows(); };
+        clock.Interval = 2000;
+        clock.Tick += delegate { Cover(); Refresh2(); Unload(); };
+        clock.Start();
+        Load += delegate { Start(); };
+        FormClosing += delegate { SaveBounds(); };
+        FormClosed += delegate { closed = true; Taskbar.Restore(); };
+    }
+
+    static void Row(TableLayoutPanel t, int n)
+    {
+        t.Dock = DockStyle.Top;
+        t.ColumnCount = n;
+        t.RowCount = 1;
+        for (int i = 0; i < n; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / n));
+    }
+
+    static Button AddButton(TableLayoutPanel to, string text, string name, EventHandler click)
+    {
+        Button b = new Button();
+        b.Text = text;
+        b.AccessibleName = name;
+        b.Dock = DockStyle.Fill;
+        b.FlatStyle = FlatStyle.Flat;
+        b.FlatAppearance.BorderSize = 0;
+        b.Margin = Padding.Empty;
+        b.Click += click;
+        to.Controls.Add(b);
+        return b;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x02E0) BeginInvoke((Action)Fit);   // 배율이 다른 모니터로 옮겼을 때
+    }
+
+    static bool Live(Site x) { return x.View != null && x.View.CoreWebView2 != null; }
+
+    public Site Find(string id)
+    {
+        foreach (Site x in Sites) if (x.Id == id) return x;
+        foreach (Site x in Videos) if (x.Id == id) return x;
+        return null;
+    }
+
+    // ── 배치 ──
+    public void SetSide(string where)
+    {
+        if (cinema != null) return;
+        DockStyle d = where == "left" ? DockStyle.Left : DockStyle.Right;
+        if (Side.Dock == d && Grip.Dock == d) return;
+        applying = true;
+        SuspendLayout();
+        Side.Dock = d;
+        Grip.Dock = d;
+        ResumeLayout(true);
+        applying = false;
+    }
+
+    public static int Limit(int css) { return Math.Max(320, Math.Min(900, css)); }
+
+    /// <summary>위쪽 칸들의 높이를 정한다. 여럿을 켜서 맨 아래 칸이 너무 얇아지면 비율대로 줄인다.</summary>
+    void Share()
+    {
+        int n = 0, sum = 0;
+        foreach (Site x in Sites) if (x.Open && x.Box.Dock == DockStyle.Top) { n++; sum += x.Share; }
+        int room = 100 * n / (n + 1);
+        foreach (Site x in Sites)
+            if (x.Open && x.Box.Dock == DockStyle.Top) x.Box.Height = sum <= 90 ? Side.Height * x.Share / 100 : Side.Height * x.Share / sum * room / 100;
+    }
+
+    /// <summary>켜진 것만 위에서부터 쌓는다. 맨 아래 것이 남은 높이를 모두 쓴다.</summary>
+    public void Stack()
+    {
+        if (cinema != null) { if (cinema.Open) return; Cinema(cinema, false); return; }
+        List<Site> on = new List<Site>();
+        foreach (Site x in Sites) if (x.Open) on.Add(x);
+        Side.Visible = on.Count > 0;
+        Grip.Visible = on.Count > 0;
+        Fit();
+        applying = true;
+        Side.SuspendLayout();
+        foreach (Site x in Sites)
+        {
+            int n = on.IndexOf(x);
+            bool last = n == on.Count - 1;
+            x.Under.Visible = n >= 0 && !last;
+            x.Box.Visible = n >= 0;
+            x.Under.Dock = DockStyle.Top;
+            x.Box.Dock = last ? DockStyle.Fill : DockStyle.Top;
+        }
+        Share();
+        Side.ResumeLayout(true);
+        applying = false;
+        foreach (Site x in Sites)
+        {
+            if (x.Open && x.View == null) Load2(x);
+            if (!Live(x)) continue;
+            x.View.CoreWebView2.IsMuted = !x.Open;
+            if (!x.Open) Pause(x);
+        }
+    }
+
+    void Solo(Site site)
+    {
+        List<Site> on = new List<Site>();
+        foreach (Site x in Sites) if (x.Open) on.Add(x);
+        if (on.Count > 1)
+        {
+            together = on;
+            foreach (Site x in on) x.Open = x == site;
+        }
+        else if (together != null)
+        {
+            foreach (Site x in together) x.Open = true;
+            together = null;
+        }
+        else return;
+        Stack();
+        Tell();
+    }
+
+    // ── 영상 카드 ──
+    /// <summary>고른 영상 사이트를 카드 자리에 맞춰 얹고, 나머지는 감추고 멈춘다.</summary>
+    void Video()
+    {
+        if (cinema != null) return;
+        foreach (Site v in Videos)
+        {
+            if (v.Open && area.Width > 0) v.Box.Bounds = new Rectangle(Desk.Left + area.X, Desk.Top + area.Y, area.Width, area.Height);
+            bool see = v.Open && showing && area.Width > 0;
+            if (v.Box.Visible != see) v.Box.Visible = see;
+            if (see)
+            {
+                v.Box.BringToFront();
+                if (v.View == null && env != null) Load2(v);
+            }
+        }
+    }
+
+    void Play(string id)
+    {
+        foreach (Site v in Videos)
+        {
+            bool on = v.Id == id;
+            if (v.Open == on) continue;
+            v.Open = on;
+            if (!Live(v)) continue;
+            v.View.CoreWebView2.IsMuted = !on;
+            if (!on) Pause(v);
+        }
+    }
+
+    // ── Threads 새로 고침 ──
+    /// <summary>글을 읽거나 쓰는 중이 아닐 때만 새로 고쳐도 된다.</summary>
+    const string Idle = "(function(){var a=document.activeElement,p=location.pathname;return /(^|\\.)threads\\.(com|net)$/.test(location.hostname)&&!/\\/(login|post)/.test(p)&&window.scrollY<600&&!document.querySelector('[role=dialog],html:hover')&&!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA)$/.test(a.tagName)))})()";
+
+    async void Refresh2()
+    {
+        Site t = Sites[0];
+        if (every < 1 || (DateTime.Now - fresh).TotalSeconds < every || !t.Open || !Live(t) || cinema != null || WindowState == FormWindowState.Minimized) return;
+        try
+        {
+            if (await t.View.CoreWebView2.ExecuteScriptAsync(Idle) != "true") return;   // 다음 차례에 다시 본다
+            fresh = DateTime.Now;
+            t.View.Reload();
+        }
+        catch (Exception) { }   // 넘어가는 중인 화면이면 다음 차례에 다시 본다
+    }
+
+    /// <summary>닫은 지 1분이 지난 사이트는 메모리에서 내린다. 다시 켜면 보던 주소를 새로 연다.</summary>
+    void Unload()
+    {
+        foreach (Site[] all in new[] { Sites, Videos }) foreach (Site x in all)
+        {
+            if (x.Open || !Live(x)) { x.Left = DateTime.MaxValue; continue; }
+            if (x.Left == DateTime.MaxValue) { x.Left = DateTime.Now; continue; }
+            if ((DateTime.Now - x.Left).TotalSeconds < 60) continue;
+            WebView2 old = x.View;
+            string at = old.CoreWebView2.Source;
+            x.Next = x.Owns(at) ? at : null;
+            x.View = null;
+            x.Left = DateTime.MaxValue;
+            x.Box.Controls.Remove(old);
+            old.Dispose();
+        }
+    }
+
+    /// <summary>닫은 칸에서 영상이 계속 돌지 않게 멈춘다.</summary>
+    static async void Pause(Site site)
+    {
+        try { await site.View.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('video').forEach(function(v){v.pause()})"); }
+        catch (Exception) { }   // 넘어가는 중인 화면이면 멈출 영상도 없다
+    }
+
+    /// <summary>영상의 전체 화면 단추: 그 칸만 모니터 전체로 편다. 끝내면 원래 배치로 돌아온다.</summary>
+    public void Cinema(Site site, bool on)
+    {
+        if (on ? cinema != null : cinema != site) return;
+        if (Array.IndexOf(Videos, site) >= 0)
+        {
+            SuspendLayout();
+            cinema = on ? site : null;
+            if (on) { Side.Visible = false; Grip.Visible = false; }
+            site.Box.Dock = on ? DockStyle.Fill : DockStyle.None;
+            site.Box.BringToFront();
+            ResumeLayout(true);
+            if (on && !spot.Full) { ownFull = true; spot.Set(true); }
+            if (on) return;
+            if (ownFull) { ownFull = false; spot.Set(false); }
+            Stack();
+            Video();
+            return;
+        }
+        applying = true;
+        SuspendLayout();
+        cinema = on ? site : null;
+        Desk.Visible = !on && !wait.Visible;
+        if (on) foreach (Site v in Videos) v.Box.Visible = false;
+        Grip.Visible = !on;
+        site.Bar.Visible = !on;
+        if (on)
+        {
+            sideDock = Side.Dock;
+            foreach (Site x in Sites) { x.Under.Visible = false; x.Box.Visible = x == site; }
+            site.Box.Dock = DockStyle.Fill;
+            Side.Dock = DockStyle.Fill;
+            Side.BringToFront();
+        }
+        else
+        {
+            Side.Dock = sideDock;
+            Side.SendToBack();
+        }
+        ResumeLayout(true);
+        applying = false;
+        if (on && !spot.Full) { ownFull = true; spot.Set(true); }
+        if (!on)
+        {
+            if (ownFull) { ownFull = false; spot.Set(false); }
+            Stack();
+            Video();
+        }
+    }
+
+    void Fit()
+    {
+        if (cinema != null || applying || WindowState == FormWindowState.Minimized) return;
+        applying = true;
+        float k = Native.Scale(this);
+        Grip.Width = Math.Max(5, (int)(6 * k));
+        Grip.MinSize = (int)(320 * k);
+        Grip.MinExtra = (int)(420 * k);
+        Side.Width = Math.Max((int)(320 * k), Math.Min((int)(sideWidth * k), ClientSize.Width * 6 / 10));
+        foreach (Site x in Sites)
+        {
+            x.Bar.Height = (int)(32 * k);
+            x.Under.Height = Grip.Width;
+            x.Under.MinSize = (int)(140 * k);
+            x.Under.MinExtra = (int)(140 * k);
+        }
+        Share();
+        applying = false;
+    }
+
+    async void Load2(Site site)
+    {
+        try
+        {
+            WebView2 t = new WebView2();
+            site.View = t;
+            t.Dock = DockStyle.Fill;
+            site.Box.Controls.Add(t);
+            t.BringToFront();
+            t.KeyDown += OnKey;
+            await t.EnsureCoreWebView2Async(env);
+            CoreWebView2 c = t.CoreWebView2;
+            c.Settings.IsWebMessageEnabled = false;
+            c.Settings.AreHostObjectsAllowed = false;
+            c.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e)
+            {
+                if (Login(site, e.Uri)) return;   // 로그인 창은 원래 화면과 이어져 있어야 끝까지 진행된다
+                e.Handled = true;
+                if (site.Owns(e.Uri)) c.Navigate(e.Uri); else OpenOutside(e.Uri);
+            };
+            c.NavigationCompleted += delegate { if (site == Sites[0]) fresh = DateTime.Now; };   // 다 열린 뒤부터 센다
+            c.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e)
+            {
+                if (Refused(e.Uri)) BeginInvoke((Action)delegate { Offer(site); });
+                if (e.Uri == "about:blank" || site.Owns(e.Uri)) return;
+                e.Cancel = true;
+                OpenOutside(e.Uri);
+            };
+            c.ContainsFullScreenElementChanged += delegate { Cinema(site, c.ContainsFullScreenElement); };
+            Tint();
+            c.IsMuted = !site.Open;
+            c.Navigate(site.Next ?? site.Home);
+            site.Next = null;
+        }
+        catch (Exception x) { Log(site.Name + " 칸을 열지 못했습니다: " + x); }
+    }
+
+    /// <summary>Claude·ChatGPT가 구글·애플·마이크로소프트 로그인을 위해 띄우는 작은 창인지.</summary>
+    public static bool Login(Site site, string uri)
+    {
+        if (site.Id != "claude" && site.Id != "chatgpt" || !site.Owns(uri)) return false;
+        string h = new Uri(uri).Host;
+        return h.StartsWith("accounts.google.") || h == "appleid.apple.com" || h == "login.live.com" || h == "login.microsoftonline.com";
+    }
+
+    /// <summary>구글이 "안전하지 않은 브라우저"라며 로그인을 거절한 화면인지.</summary>
+    public static bool Refused(string uri)
+    {
+        return uri.StartsWith("https://accounts.google.") && (uri.Contains("/rejected") || uri.Contains("disallowed_useragent"));
+    }
+
+    void Offer(Site site)
+    {
+        if (asked) return;
+        asked = true;   // 켤 때마다 한 번만 묻는다
+        if (MessageBox.Show(this, "구글이 이 창에서의 로그인을 막았습니다.\n\n이미 로그인되어 있는 크롬 창으로 나란히 열까요?", "Home Desk", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Outside(site);
+    }
+
+    void Outside(Site site)
+    {
+        site.Open = false;
+        Stack();
+        Tell();
+        if (Desk.CoreWebView2 != null) Desk.CoreWebView2.PostWebMessageAsJson("{\"outside\":\"" + site.Id + "\"}");
+    }
+
+    void Go(Site site, string url)
+    {
+        if (!site.Owns(url)) return;
+        if (site.View != null && site.View.CoreWebView2 != null) site.View.CoreWebView2.Navigate(url); else site.Next = url;
+    }
+
+    void Paint2()
+    {
+        Color back = dark ? Color.FromArgb(31, 31, 34) : Color.White, ink = dark ? Color.FromArgb(238, 238, 240) : Color.FromArgb(31, 31, 35);
+        Side.BackColor = back;
+        foreach (Site x in Sites)
+        {
+            x.Bar.BackColor = x.Box.BackColor = back;
+            x.Under.BackColor = dark ? Color.FromArgb(58, 58, 63) : Color.FromArgb(201, 201, 205);
+            foreach (Control b in x.Bar.Controls) { b.BackColor = back; b.ForeColor = ink; }
+        }
+        if (IsHandleCreated) Native.DarkTitle(Handle, dark);
+        Tint();
+    }
+
+    void Tint()
+    {
+        // 기기 설정을 따르는 사이트도 같은 밝기로 맞춘다
+        foreach (Site[] all in new[] { Sites, Videos }) foreach (Site x in all) if (Live(x))
+            x.View.CoreWebView2.Profile.PreferredColorScheme = dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
+    }
+
+    void OnKey(object s, KeyEventArgs e)
+    {
+        if (e.KeyCode != Keys.F11) return;
+        e.Handled = true;
+        if (cinema != null) return;   // 영상 전체 화면은 Esc로 끝낸다
+        Full(!spot.Full);
+    }
+
+    /// <summary>모니터 전체를 덮는다. 작업 표시줄이 가려지므로 화면 아래에 막대를 대신 띄운다.</summary>
+    public void Full(bool on)
+    {
+        if (cinema != null) return;
+        ownFull = false;
+        spot.Set(on);
+        Cover();
+        listed = "";
+        windows.Enabled = on;
+        if (Desk.CoreWebView2 != null) Desk.CoreWebView2.PostWebMessageAsJson(on ? "{\"full\":true}" : "{\"full\":false}");
+        if (on) SendWindows();
+    }
+
+    bool closed;
+    void Cover()
+    {
+        if (!closed) Taskbar.Hide(spot.Full && WindowState != FormWindowState.Minimized ? Screen.FromControl(this).DeviceName : null);
+    }
+
+    void SendWindows()
+    {
+        if (WindowState == FormWindowState.Minimized || Desk.CoreWebView2 == null) return;
+        try
+        {
+            string now = Shell.List();
+            if (now == listed) return;
+            listed = now;
+            Desk.CoreWebView2.PostWebMessageAsJson("{\"wins\":" + now + "}");
+        }
+        catch (Exception x) { windows.Stop(); Log("창 목록을 읽지 못했습니다: " + x.Message); }
+    }
+
+    // ── 시작 ──
+    async void Start()
+    {
+        try
+        {
+            Fit();
+            if (!await Task.Run((Func<bool>)EnsureServer)) throw new Exception("서버가 켜지지 않았습니다. data\\server.log를 확인해 주세요.");
+            CoreWebView2EnvironmentOptions o = new CoreWebView2EnvironmentOptions();
+            o.Language = "ko";
+            env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Data, "webview"), o);
+            await Desk.EnsureCoreWebView2Async(env);
+            CoreWebView2 c = Desk.CoreWebView2;
+            c.Settings.AreHostObjectsAllowed = false;
+            c.Settings.IsStatusBarEnabled = false;
+            c.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; OpenOutside(e.Uri); };
+            c.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e) { if (!e.Uri.StartsWith(Home) && e.Uri != "about:blank") e.Cancel = true; };
+            c.PermissionRequested += delegate(object s, CoreWebView2PermissionRequestedEventArgs e)
+            {
+                if (e.Uri.StartsWith(Home) && e.PermissionKind == CoreWebView2PermissionKind.Notifications) e.State = CoreWebView2PermissionState.Allow;
+            };
+            c.WebMessageReceived += delegate(object s, CoreWebView2WebMessageReceivedEventArgs e) { if (e.Source.StartsWith(Home)) Receive(e.WebMessageAsJson); };
+            c.NavigationCompleted += async delegate(object s, CoreWebView2NavigationCompletedEventArgs e)
+            {
+                if (e.IsSuccess) { retry = 0; Desk.Visible = true; wait.Visible = false; return; }
+                if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled || ++retry > 5) return;
+                await Task.Delay(1000);
+                await Task.Run((Func<bool>)EnsureServer);
+                c.Navigate(Home);
+            };
+            c.ProcessFailed += delegate(object s, CoreWebView2ProcessFailedEventArgs e)
+            {
+                Log("화면 오류: " + e.ProcessFailedKind);
+                if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) BeginInvoke((Action)delegate { c.Reload(); });
+            };
+            c.Navigate(Home);
+        }
+        catch (Exception x)
+        {
+            Log("시작 오류: " + x);
+            string why = x is WebView2RuntimeNotFoundException ? "이 PC에 엣지 화면 구성 요소(WebView2)가 없습니다." : x.Message;
+            MessageBox.Show(this, why + "\n\n이번에는 크롬이나 엣지 창으로 엽니다.", "Home Desk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            RunServer("--auto-exit --open-browser");
+            Close();
+        }
+    }
+
+    static bool Ping()
+    {
+        try
+        {
+            HttpWebRequest r = (HttpWebRequest)WebRequest.Create(Home + "api/ping");
+            r.Proxy = null;
+            r.Timeout = 2000;
+            using (WebResponse a = r.GetResponse())
+            using (StreamReader t = new StreamReader(a.GetResponseStream())) return t.ReadToEnd().Contains("HomeDesk");
+        }
+        catch (Exception) { return false; }
+    }
+
+    static void RunServer(string args)
+    {
+        ProcessStartInfo p = new ProcessStartInfo(Path.Combine(Root, ".venv", "Scripts", "pythonw.exe"), "\"" + Path.Combine(Root, "server.py") + "\" " + args);
+        p.UseShellExecute = false;
+        p.WorkingDirectory = Root;
+        Process.Start(p);
+    }
+
+    static bool EnsureServer()
+    {
+        if (Ping()) return true;
+        RunServer("--auto-exit --watch-pid " + Process.GetCurrentProcess().Id);
+        for (int i = 0; i < 60; i++) { Thread.Sleep(250); if (Ping()) return true; }
+        return false;
+    }
+
+    // ── Home Desk 화면과 주고받기 ──
+    public void Receive(string json)
+    {
+        Dictionary<string, object> m;
+        try { m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json); } catch (Exception) { return; }
+        if (m == null) return;
+        object v;
+        string op = m.TryGetValue("op", out v) ? v as string : null;
+        if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; Paint2(); }
+        if (op == "offline") Task.Run((Func<bool>)EnsureServer);
+        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") Text = ((string)v).Trim();
+        if (op == "full") Full(m.TryGetValue("on", out v) && v is bool && (bool)v);
+        if (op == "close-app") BeginInvoke((Action)Close);
+        if (op == "shell" && m.TryGetValue("name", out v))
+        {
+            raiser.Begin();   // 설정 창도 Home Desk 앞으로 나오게 한다
+            try { Shell.Do(v as string); } catch (Exception x) { Log("실행하지 못했습니다: " + x.Message); }
+        }
+        long hwnd;
+        if (op == "win" && m.TryGetValue("id", out v) && long.TryParse(v as string, out hwnd))
+        {
+            bool end = m.TryGetValue("end", out v) && v is bool && (bool)v;
+            try { if (end) Shell.Close(new IntPtr(hwnd)); else Native.Front(new IntPtr(hwnd)); } catch (Exception) { }
+        }
+        if (op == "launching") raiser.Begin();
+        if (op == "launched")
+        {
+            System.Collections.IEnumerable exe = m.TryGetValue("exe", out v) && !(v is string) ? v as System.Collections.IEnumerable : null;
+            List<string> names = new List<string>();
+            if (exe != null) foreach (object n in exe) names.Add(n as string);
+            raiser.Name(names);
+        }
+        if (op == "video-back") foreach (Site x in Videos) if (x.Open && Live(x) && x.View.CanGoBack) x.View.GoBack();
+        if (op == "video")
+        {
+            int[] n = new int[4];
+            for (int i = 0; i < 4; i++) if (!m.TryGetValue("xywh".Substring(i, 1), out v) || !(v is int)) return; else n[i] = (int)v;
+            area = new Rectangle(n[0], n[1], Math.Max(0, n[2]), Math.Max(0, n[3]));
+            showing = m.TryGetValue("show", out v) && v is bool && (bool)v;
+            Play(m.TryGetValue("site", out v) ? v as string : "");
+            Video();
+        }
+        if (op != "threads") return;
+        if (m.TryGetValue("every", out v) && v is int) every = Math.Max(0, (int)v);
+        if (m.TryGetValue("side", out v) && v is string) SetSide((string)v);
+        if (m.TryGetValue("width", out v) && v is int) sideWidth = Limit((int)v);
+        Dictionary<string, object> w = m.TryGetValue("shares", out v) ? v as Dictionary<string, object> : null;
+        if (w != null) foreach (Site x in Sites) if (w.TryGetValue(x.Id, out v) && v is int) x.Share = Math.Max(15, Math.Min(85, (int)v));
+        Site to = m.TryGetValue("pane", out v) ? Find(v as string) : null;
+        if (to != null && m.TryGetValue("url", out v) && v is string) { fresh = DateTime.Now; Go(to, (string)v); }
+        System.Collections.IEnumerable on = m.TryGetValue("open", out v) && !(v is string) ? v as System.Collections.IEnumerable : null;
+        if (on != null)
+        {
+            foreach (Site x in Sites) x.Open = false;
+            foreach (object id in on) { Site x = Find(id as string); if (x != null) x.Open = true; }
+        }
+        Stack();
+    }
+
+    void Tell()
+    {
+        if (Desk.CoreWebView2 == null) return;
+        string on = "", shares = "";
+        foreach (Site x in Sites)
+        {
+            if (x.Open) on += (on == "" ? "" : ",") + "\"" + x.Id + "\"";
+            shares += (shares == "" ? "" : ",") + "\"" + x.Id + "\":" + x.Share;
+        }
+        Desk.CoreWebView2.PostWebMessageAsJson("{\"threads\":{\"open\":[" + on + "],\"width\":" + sideWidth + ",\"shares\":{" + shares + "}}}");
+    }
+
+    static void OpenOutside(string uri)
+    {
+        Uri u;
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out u) || (u.Scheme != "http" && u.Scheme != "https")) return;
+        try { ProcessStartInfo p = new ProcessStartInfo(u.AbsoluteUri); p.UseShellExecute = true; Process.Start(p); }
+        catch (Exception x) { Log("브라우저를 열지 못했습니다: " + x.Message); }
+    }
+
+    // ── 창 자리 기억 ──
+    void LoadBounds()
+    {
+        StartPosition = FormStartPosition.CenterScreen;
+        Size = new Size(1600, 950);
+        WindowState = FormWindowState.Maximized;
+        try { Spot.Load(this, File.ReadAllText(Path.Combine(Data, "window.txt")).Trim()); }
+        catch (Exception) { }   // 처음 켰으면 기본 자리로 연다
+    }
+
+    void SaveBounds()
+    {
+        try
+        {
+            Directory.CreateDirectory(Data);
+            File.WriteAllText(Path.Combine(Data, "window.txt"), spot.Save());
+        }
+        catch (Exception x) { Log("창 자리를 저장하지 못했습니다: " + x.Message); }
+    }
+
+    static void Log(string s)
+    {
+        try { Directory.CreateDirectory(Data); File.AppendAllText(Path.Combine(Data, "app.log"), DateTime.Now.ToString("s") + " " + s + Environment.NewLine); } catch (Exception) { }
+    }
+}
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        bool first;
+        using (Mutex m = new Mutex(true, "Local\\HomeDeskApp", out first))
+        {
+            if (!first)
+            {
+                Process me = Process.GetCurrentProcess();
+                foreach (Process p in Process.GetProcessesByName(me.ProcessName))
+                    if (p.Id != me.Id && Native.Main(p) != IntPtr.Zero) Native.Front(Native.Main(p));
+                return;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            AppDomain.CurrentDomain.UnhandledException += delegate { Taskbar.Restore(); };
+            Taskbar.Restore();
+            try { Application.Run(new DeskForm()); } finally { Taskbar.Restore(); }
+        }
+    }
+}

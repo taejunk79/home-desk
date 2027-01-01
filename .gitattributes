@@ -1,0 +1,10 @@
+# 줄바꿈과 인코딩을 그대로 둔다.
+# .bat은 CP949, .vbs는 UTF-16, .cs는 BOM 있는 UTF-8이라 Git이 바꾸면 한글이 깨지거나 실행되지 않는다.
+* -text
+*.py diff
+*.js diff
+*.css diff
+*.html diff
+*.cs diff
+*.ps1 diff
+*.md diff

@@ -1,0 +1,625 @@
+"""Home Desk 로컬 서버. 127.0.0.1에서만 열리며 바깥에서는 접속할 수 없다."""
+import argparse, base64, datetime as dt, hmac, html, json, mimetypes, os, re, secrets, subprocess, sys, threading, time, traceback, urllib.request, webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from hd import VERSION, store
+from hd import cal, claudelink, dock, sensors, shortcuts, system, usage, weather
+
+PORT = int(os.environ.get("HOMEDESK_PORT", "5077"))
+WEB = Path(__file__).resolve().parent / "web"
+TOKEN = secrets.token_urlsafe(24)
+ICON_TYPES = {".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml"}
+
+
+class Tabs:
+    """열린 탭을 세어, 모두 닫힌 뒤 잠시 기다렸다가 서버를 끈다."""
+    GRACE, STALE, FIRST = 6, 180, 120  # 가려진 탭은 신호가 1분에 한 번으로 줄어들어 STALE을 넉넉히 둔다
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.seen, self.lock = clock, {}, threading.Lock()
+        self.ever, self.empty, self.last = False, clock(), clock()
+
+    def beat(self, tab):
+        with self.lock:
+            self.ever = True
+            self.seen[tab] = self.clock()
+
+    def close(self, tab):
+        with self.lock:
+            if self.seen.pop(tab, None) is not None and not self.seen:
+                self.empty = self.clock()
+
+    def forget(self):
+        """독립 창이 꺼졌다. 다른 탭이 살아 있으면 곧 다시 신호를 보낸다."""
+        with self.lock:
+            self.ever, self.seen, self.empty = True, {}, self.clock()
+
+    def expired(self):
+        with self.lock:
+            now = self.clock()
+            if now - self.last > 30:  # 절전에서 깨어났다. 다시 신호가 올 때까지 기다린다
+                self.seen = {k: now for k in self.seen}
+                self.empty = now
+            self.last = now
+            had = bool(self.seen)
+            self.seen = {k: t for k, t in self.seen.items() if now - t < self.STALE}
+            if self.seen:
+                return False
+            if had:
+                self.empty = now
+            return now - self.empty > (self.GRACE if self.ever else self.FIRST)
+
+
+TABS = Tabs()
+
+
+# ── 화면에 보내는 설정: 비공개 주소는 빼고 보낸다 ──
+def public_settings():
+    s = store.load("settings")
+    s["calendars"] = [{k: v for k, v in c.items() if k != "url"} for c in s["calendars"]]
+    return s
+
+
+def num(v, lo, hi):
+    v = float(v)
+    if not lo <= v <= hi:
+        raise ValueError("값이 범위를 벗어났습니다")
+    return v
+
+
+def words(v, n=20):
+    return [str(x).strip()[:60] for x in v if str(x).strip()][:n]
+
+
+CARDS = ("clock", "weather", "bm", "cal", "sto", "ai", "memo", "th", "vid", "res")
+
+
+def clean_pos(p):
+    if p is None:
+        return None
+    out = {}
+    for k in CARDS:
+        a, b, c, d = (int(x) for x in p[k])
+        if not (1 <= a < c <= 13 and 1 <= b < d <= 25):
+            raise ValueError("카드 배치가 올바르지 않습니다")
+        out[k] = [a, b, c, d]
+    return out
+
+
+BOTS = ("gemini", "claude", "chatgpt")  # 세로 칸에는 이 가운데 고른 하나만 띄운다
+SIDE = ("threads",) + BOTS
+PANES = {"threads": 460, "gemini": 620, "claude": 620, "chatgpt": 620, "youtube": 620, "netflix": 760}  # 크롬으로 나란히 열 때의 폭. 세로 칸에는 SIDE만 띄운다
+ART = ("art:dawn", "art:nightsea", "art:forest", "art:dune", "art:paper", "art:ink")  # web/bg의 기본 그림
+SITES = {"threads": "https://www.threads.com/", "gemini": "https://gemini.google.com/app", "claude": "https://claude.ai/new", "chatgpt": "https://chatgpt.com/", "youtube": "https://www.youtube.com/", "netflix": "https://www.netflix.com/browse"}
+
+
+def set_settings(q):
+    with store.LOCK:
+        s = store.load("settings")
+        if q.get("theme") in ("light", "dark"):
+            s["theme"] = q["theme"]
+        if q.get("scale") in (0.9, 1, 1.12, 1.25):
+            s["scale"] = q["scale"]
+        if "pos" in q:
+            s["pos"] = clean_pos(q["pos"])
+        if "off" in q:
+            s["off"] = [x for x in q["off"] if x in CARDS]
+        if "cities" in q:
+            s["cities"] = [{"name": str(c["name"])[:40], "lat": num(c["lat"], -90, 90), "lon": num(c["lon"], -180, 180)} for c in q["cities"][:6]]
+            if not s["cities"]:
+                raise ValueError("도시는 하나 이상 있어야 합니다")
+        if q.get("video") in ("", "youtube", "netflix"):
+            s["video"] = q["video"]
+        if q.get("depth") in ("flat", "soft", "float", "slab", "puffy"):
+            s["depth"] = q["depth"]
+        if "name" in q:
+            s["name"] = " ".join(str(q["name"]).split())[:30] or "Home Desk"
+        if "full" in q:
+            s["full"] = bool(q["full"])
+        if "kinds" in q:
+            s["kinds"] = [{"id": str(k.get("id") or store.new_id())[:20], "name": str(k["name"]).strip()[:20] or "종류", "color": color(k.get("color")), "words": words(k.get("words", []))} for k in q["kinds"][:12]]
+        if "threads" in q:
+            opened = q["threads"].get("open") or []
+            bot = q["threads"].get("bot")
+            if bot not in BOTS:
+                bot = next((k for k in BOTS if k in opened), "gemini")
+            s["threads"] = {"side": "left" if q["threads"].get("side") == "left" else "right", "width": int(num(q["threads"].get("width", 460), 320, 900)),
+                            "bot": bot, "open": [k for k in ("threads", bot) if k in opened],
+                            "shares": {k: int(num((q["threads"].get("shares") or {}).get(k, 50), 15, 85)) for k in SIDE}, "every": int(num(q["threads"].get("every", 600), 0, 3600)), "keywords": words(q["threads"].get("keywords", [])),
+                            "accounts": [a.lstrip("@") for a in words(q["threads"].get("accounts", [])) if re.fullmatch(r"@?[\w.]+", a)]}
+        store.save("settings", s)
+    return public_settings()
+
+
+def calendars(q):
+    op = q.get("op")
+    with store.LOCK:
+        s = store.load("settings")
+        L = s["calendars"]
+        if op == "add":
+            url = str(q.get("url", "")).strip()
+            if urlsplit(url).scheme not in ("https", "http", "webcal"):
+                raise ValueError("https://로 시작하는 iCal 주소를 붙여넣어 주세요")
+            L.append({"id": store.new_id(), "name": str(q.get("name") or "캘린더")[:40], "color": color(q.get("color")), "on": True, "url": store.seal(url)})
+        else:
+            c = next((x for x in L if x["id"] == q.get("id")), None)
+            if not c:
+                raise ValueError("캘린더를 찾을 수 없습니다")
+            if op == "drop":
+                L.remove(c)
+            elif op == "edit":
+                if "on" in q:
+                    c["on"] = bool(q["on"])
+                if q.get("name"):
+                    c["name"] = str(q["name"])[:40]
+                if "color" in q:
+                    c["color"] = color(q["color"])
+        store.save("settings", s)
+    return public_settings()
+
+
+def events(q):
+    """직접 적은 일정. 구글 일정은 읽기만 하므로 종류(색)만 따로 기억한다."""
+    op = q.get("op")
+    with store.LOCK:
+        d = store.load("events")
+        if op == "kind":
+            uid, k = str(q["uid"])[:300], str(q.get("kind") or "")[:20]
+            d["kinds"].pop(uid, None)
+            if k:
+                d["kinds"][uid] = k
+        elif op == "drop":
+            d["events"] = [e for e in d["events"] if e["id"] != q.get("id")]
+            d["kinds"].pop("my-" + str(q.get("id")), None)
+        elif op in ("add", "edit"):
+            title, clock = str(q.get("title", "")).strip()[:200], r"([01]\d|2[0-3]):[0-5]\d"
+            if not title:
+                raise ValueError("일정 제목을 적어 주세요")
+            if not q.get("date"):
+                raise ValueError("날짜를 골라 주세요")
+            a, b = day(q["date"]), day(q.get("until")) or day(q["date"])
+            s, t = (str(q.get(k) or "") for k in ("start", "end"))
+            s = s if re.fullmatch(clock, s) else ""
+            t = t if s and re.fullmatch(clock, t) else s
+            if (b, t) < (a, s):
+                raise ValueError("끝나는 때가 시작보다 빠릅니다")
+            row = {"title": title, "date": a, "until": b, "start": s, "end": t, "place": str(q.get("place", "")).strip()[:200],
+                   "repeat": q.get("repeat") if q.get("repeat") in ("WEEKLY", "MONTHLY", "YEARLY") else ""}
+            if op == "add":
+                row["id"] = store.new_id()
+                d["events"].append(row)
+            else:
+                e = next((x for x in d["events"] if x["id"] == q.get("id")), None)
+                if not e:
+                    raise ValueError("일정을 찾을 수 없습니다")
+                e.update(row)
+                row = e
+            d["kinds"].pop("my-" + row["id"], None)
+            if q.get("kind"):
+                d["kinds"]["my-" + row["id"]] = str(q["kind"])[:20]
+        else:
+            raise ValueError("알 수 없는 요청입니다")
+        store.save("events", d)
+    return {"events": d["events"]}
+
+
+def agenda(q):
+    s, e = store.load("settings"), store.load("events")
+    r = cal.collect(s["calendars"], dt.date.fromisoformat(q["from"]), dt.date.fromisoformat(q["to"]), q.get("force") == "1", e["events"], s["kinds"], e["kinds"])
+    return dict(r, mine=e["events"])
+
+
+STARTUP = Path(os.environ.get("APPDATA") or store.DATA) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Home Desk.lnk"
+
+
+def autostart(q=None):
+    """Windows 시작프로그램에 바로가기를 넣거나 뺀다."""
+    if q is not None:
+        if sys.platform != "win32":
+            raise ValueError("Windows에서만 쓸 수 있습니다")
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(store.ROOT / "tools" / "autostart.ps1"), "on" if q.get("on") else "off"],
+                           capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+        if r.returncode or STARTUP.exists() != bool(q.get("on")):
+            raise ValueError("시작프로그램을 바꾸지 못했습니다")
+    return {"on": STARTUP.exists()}
+
+
+def color(v):
+    return v if re.fullmatch(r"#[0-9a-fA-F]{6}", str(v or "")) else "#1f4fc4"
+
+
+def day(v):
+    return dt.date.fromisoformat(v).isoformat() if v else ""
+
+
+def notes(q):
+    op = q.get("op")
+    with store.LOCK:
+        d = store.load("notes")
+        L, now = d["notes"], time.time()
+        n = next((x for x in L if x["id"] == q.get("id")), None)
+        if op in ("add", "edit"):
+            text = str(q.get("text", "")).strip()[:50000]
+            if not text:
+                raise ValueError("메모 내용을 적어 주세요")
+            at = str(q.get("time") or "")
+            row = {"text": text, "tags": [t.lstrip("#") for t in words(q.get("tags", []), 8)], "due": day(q.get("due")),
+                   "time": at if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at) and q.get("due") else "", "pin": bool(q.get("pin")), "edited": now}
+            if op == "add":
+                L.insert(0, dict(row, id=store.new_id(), done=False, trash=None, made=now))
+            elif n:
+                n.update(row)
+        elif op == "empty":
+            d["notes"] = [x for x in L if not x.get("trash")]
+        elif not n:
+            raise ValueError("메모를 찾을 수 없습니다")
+        elif op == "done":
+            n["done"] = bool(q.get("value"))
+        elif op == "pin":
+            n["pin"] = bool(q.get("value"))
+        elif op == "trash":
+            n["trash"] = now
+        elif op == "restore":
+            n["trash"] = None
+        elif op == "erase":
+            L.remove(n)
+        else:
+            raise ValueError("알 수 없는 요청입니다")
+        store.save("notes", d)
+        return d
+
+
+def subs(q):
+    op = q.get("op")
+    with store.LOCK:
+        d = store.load("subs")
+        L = d["subs"]
+        if op == "drop":
+            d["subs"] = [x for x in L if x["id"] != q.get("id")]
+        elif op in ("add", "edit"):
+            name = str(q.get("name", "")).strip()[:60]
+            if not name:
+                raise ValueError("구독 이름을 적어 주세요")
+            row = {"name": name, "price": round(num(q.get("price") or 0, 0, 1e9), 2), "cycle": "year" if q.get("cycle") == "year" else "month",
+                   "day": int(num(q.get("day") or 1, 1, 31)), "month": int(num(q.get("month") or 1, 1, 12)),
+                   "account": str(q.get("account", ""))[:80], "on": bool(q.get("on", True))}
+            if op == "add":
+                L.append(dict(row, id=store.new_id()))
+            else:
+                for x in L:
+                    if x["id"] == q.get("id"):
+                        x.update(row)
+        else:
+            raise ValueError("알 수 없는 요청입니다")
+        store.save("subs", d)
+        return d
+
+
+def save_usage(q):
+    if q.get("ai") not in ("claude", "chatgpt", "gemini"):
+        raise ValueError("어느 AI인지 골라 주세요")
+    row = {"at": time.time()}
+    for k in ("short", "week"):
+        w = q.get(k) or {}
+        if w.get("pct") not in (None, ""):
+            r = str(w.get("reset") or "").strip()[:40]
+            row[k] = {"pct": num(w["pct"], 0, 100), "reset": r, "reset_at": usage.reset_time(r) if r else None}
+    if len(row) == 1:
+        raise ValueError("사용량을 하나 이상 적어 주세요")
+    with store.LOCK:
+        d = store.load("usage")
+        d[q["ai"]] = row
+        store.save("usage", d)
+    return usage.overview()
+
+
+def background(q):
+    """배경 사진. 원본은 건드리지 않고 화면 크기로 줄인 사본만 data/backgrounds에 둔다."""
+    op = q.get("op")
+    with store.LOCK:
+        s = store.load("settings")
+        g = s["bg"]
+        if op == "add":
+            if len(g["files"]) >= 30:
+                raise ValueError("배경 사진은 30장까지 넣을 수 있습니다")
+            blob = base64.b64decode(str(q.get("data", "")).split(",", 1)[-1])
+            ext = shortcuts.sniff(blob)
+            if ext not in (".jpg", ".png", ".webp"):
+                raise ValueError("JPG, PNG, WEBP 사진만 쓸 수 있습니다")
+            store.ensure()
+            name = store.new_id() + ext
+            store.write_atomic(store.DATA / "backgrounds" / name, blob)
+            g["files"].append(name)
+            g["now"] = name
+        elif op == "drop" and q.get("name") in g["files"]:
+            g["files"].remove(q["name"])
+            (store.DATA / "backgrounds" / q["name"]).unlink(missing_ok=True)
+            if g["now"] == q["name"]:
+                g["now"] = ""
+        elif op == "set":
+            g["now"] = q["name"] if q.get("name") in (*g["files"], *ART) else ""
+            g["daily"] = False
+        elif op == "look":
+            g["dim"] = int(num(q.get("dim", g["dim"]), 0, 80))
+            g["glass"] = int(num(q.get("glass", g["glass"]), 20, 100))
+            g["daily"] = bool(q.get("daily", g["daily"])) and bool(g["files"])
+        store.save("settings", s)
+    return public_settings()
+
+
+def launch(q):
+    it = shortcuts.find(store.load("bookmarks"), q.get("id"))[1]
+    if not it or it["kind"] != "app":
+        raise ValueError("프로그램을 찾을 수 없습니다")
+    shortcuts.launch(it)
+    return {"exe": shortcuts.exe_names(it)}
+
+
+def dock_threads(q):
+    """브라우저 창을 Home Desk 옆에 나란히 놓는다. open이면 창도 직접 연다."""
+    site = q.get("pane") if q.get("pane") in SITES else "threads"
+    if q.get("open"):
+        show(SITES[site], False)
+    dock.start("left" if q.get("side") == "left" else "right", site, PANES[site], store.load("settings")["name"])
+    return {}
+
+
+GETS = {
+    "state": lambda q: {"settings": public_settings(), "bookmarks": store.load("bookmarks"), "notes": store.load("notes"), "subs": store.load("subs"),
+                        "version": VERSION, "pending": shortcuts.pending()},
+    "bookmarks": lambda q: {"bookmarks": store.load("bookmarks"), "pending": shortcuts.pending()},
+    "weather": lambda q: weather.forecast(num(q["lat"], -90, 90), num(q["lon"], -180, 180)),
+    "geocode": lambda q: weather.geocode(q["q"][:60]),
+    "calendar": agenda,
+    "storage": lambda q: shortcuts.drives(),
+    "usage": lambda q: usage.overview(),
+    "claude": lambda q: dict(claudelink.status(), **usage.sources()),
+    "system": lambda q: dict(system.usage(), **sensors.read()), "autostart": lambda q: autostart(),
+    "scan": lambda q: shortcuts.scan("start" if q.get("where") == "start" else "desktop"),
+}
+POSTS = {
+    "settings": set_settings, "calendars": calendars, "events": events, "autostart": autostart, "notes": notes, "subs": subs, "bookmarks": shortcuts.edit,
+    "launch": launch, "dock": dock_threads, "background": background, "pick": lambda q: {"path": shortcuts.pick_file()},
+    "usage/parse": lambda q: usage.parse_paste(str(q.get("text", ""))[:200000]), "usage": save_usage,
+    "claude": lambda q: dict(claudelink.connect() if q.get("on") else claudelink.disconnect(), **usage.sources()),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version, sys_version, protocol_version = "HomeDesk", "", "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body=b"", kind="application/json; charset=utf-8", cache="no-store", csp=None):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", cache), ("X-Content-Type-Options", "nosniff"),
+                     ("Referrer-Policy", "no-referrer"), ("X-Frame-Options", "DENY"), ("Cross-Origin-Resource-Policy", "same-origin"),
+                     ("Content-Security-Policy", csp or "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def allowed(self):
+        """다른 웹사이트가 이 서버를 몰래 부르지 못하게 막는다."""
+        hosts = ("127.0.0.1:%d" % self.server.server_port, "localhost:%d" % self.server.server_port)
+        o = self.headers.get("Origin")
+        return (self.headers.get("Host") in hosts and (not o or o in ["http://" + h for h in hosts])
+                and self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none"))
+
+    def run(self, fn, q):
+        try:
+            self.send(200, fn(q))
+        except ValueError as e:
+            m = str(e)
+            self.send(400, {"error": m if re.search("[가-힣]", m) else "입력한 값을 확인해 주세요"})
+        except (ConnectionError, BrokenPipeError):
+            raise
+        except Exception as e:
+            traceback.print_exc()
+            net = isinstance(e, OSError) and not isinstance(e, (FileNotFoundError, PermissionError))
+            self.send(502 if net else 500, {"error": "인터넷 연결을 확인해 주세요" if net else "처리하지 못했습니다. 기록은 data/server.log에 있습니다"})
+
+    def do_GET(self):
+        u = urlsplit(self.path)
+        if u.path == "/api/ping" and self.headers.get("Host", "").startswith("127.0.0.1"):
+            return self.send(200, {"app": "HomeDesk", "version": VERSION})
+        if not self.allowed():
+            return self.send(403, {"error": "허용되지 않은 요청입니다"})
+        if u.path.startswith("/api/"):
+            fn = GETS.get(u.path[5:])
+            if not fn:
+                return self.send(404, {"error": "없는 주소입니다"})
+            if not self.token(self.headers.get("X-HD-Token")):
+                return self.send(403, {"error": "expired"})
+            return self.run(fn, {k: v[0] for k, v in parse_qs(u.query).items()})
+        if u.path == "/":
+            s = store.load("settings")
+            page = (WEB / "index.html").read_text("utf-8").replace("%TOKEN%", TOKEN).replace("%V%", VERSION).replace("%DEPTH%", s["depth"]).replace("%NAME%", html.escape(s["name"])).replace("%THEME%", s["theme"]).replace("%SCALE%", str(s["scale"]))
+            return self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if u.path.startswith(("/icon/", "/bg/")):
+            f = store.DATA / ("icons" if u.path[1] == "i" else "backgrounds") / Path(u.path).name
+            if f.suffix in ICON_TYPES and f.is_file():
+                return self.send(200, f.read_bytes(), ICON_TYPES[f.suffix], "private, max-age=31536000, immutable", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            return self.send(404)
+        f = (WEB / u.path.replace("/bg-art/", "/bg/", 1).lstrip("/")).resolve()
+        if f.is_relative_to(WEB) and f.is_file() and f.name != "index.html":
+            kind = "font/woff2" if f.suffix == ".woff2" else "text/javascript" if f.suffix == ".js" else mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+            return self.send(200, f.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") else ""), "private, max-age=31536000" if f.suffix == ".woff2" else "no-cache")
+        self.send(404)
+
+    def token(self, t):
+        return hmac.compare_digest(str(t or "").encode(), TOKEN.encode())
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 8_000_000 or not self.allowed():
+            self.close_connection = True
+            return self.send(413 if n > 8_000_000 else 403, {"error": "허용되지 않은 요청입니다"})
+        try:
+            q = json.loads(self.rfile.read(n) or b"{}")
+            assert isinstance(q, dict)
+        except (ValueError, AssertionError):
+            return self.send(400, {"error": "요청 형식이 올바르지 않습니다"})
+        # 탭이 닫힐 때의 신호는 머리말을 붙일 수 없어 본문에 확인값을 담는다
+        if not self.token(self.headers.get("X-HD-Token") or q.pop("token", "")):
+            return self.send(403, {"error": "expired"})
+        name = urlsplit(self.path).path[5:]
+        if name in ("heartbeat", "tab-close"):
+            (TABS.beat if name == "heartbeat" else TABS.close)(str(q.get("tab"))[:40])
+            return self.send(200, {})
+        fn = POSTS.get(name)
+        self.run(fn, q) if fn else self.send(404, {"error": "없는 주소입니다"})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"  # Windows에서 켜 두면 같은 포트에 서버가 둘 뜬다
+
+    def handle_error(self, request, addr):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, addr)
+
+
+def taskbar():
+    """창 프로그램이 갑자기 꺼졌을 때, 전체 화면에서 감춰 둔 Windows 작업 표시줄을 되살린다."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    u = ctypes.WinDLL("user32")
+    u.FindWindowExW.argtypes, u.FindWindowExW.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_void_p
+    u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    for name in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        h = None
+        for _ in range(16):
+            h = u.FindWindowExW(None, h, name, None)
+            if not h:
+                break
+            u.ShowWindow(h, 8)
+
+
+class Watch:
+    """서버를 켠 독립 창이 살아 있는지 본다. 창이 갑자기 꺼져도 서버가 남지 않게 한다."""
+
+    def __init__(self, pid):
+        self.pid, self.handle = pid, None
+        if pid and sys.platform == "win32":
+            import ctypes
+            self.k = ctypes.WinDLL("kernel32")
+            self.k.OpenProcess.argtypes, self.k.OpenProcess.restype = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32], ctypes.c_void_p
+            self.k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            self.handle = self.k.OpenProcess(0x100000, 0, pid)
+
+    def gone(self):
+        if not self.pid:
+            return False
+        if sys.platform == "win32":
+            dead = not self.handle or self.k.WaitForSingleObject(self.handle, 0) == 0
+        else:
+            try:
+                os.kill(self.pid, 0)
+                dead = False
+            except OSError:
+                dead = True
+        if dead:
+            self.pid = 0
+        return dead
+
+
+def running():
+    try:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return json.loads(op.open("http://127.0.0.1:%d/api/ping" % PORT, timeout=2).read()).get("app") == "HomeDesk"
+    except Exception:
+        return False
+
+
+def app_browser():
+    """주소창 없는 창으로 띄울 브라우저. 기본 브라우저가 크롬이나 엣지면 그것을 쓴다."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    def read(root, key, name=""):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                return winreg.QueryValueEx(k, name)[0]
+        except OSError:
+            return ""
+    user = read(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId")
+    for exe in (["msedge.exe", "chrome.exe"] if user.startswith("MSEdge") else ["chrome.exe", "msedge.exe"]):
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            path = read(root, r"Software\Microsoft\Windows\CurrentVersion\App Paths\\"[:-1] + exe).strip('"')
+            if path and os.path.exists(path):
+                return path
+    return None
+
+
+def show(url, big=True):
+    """별도 창으로 연다. 크롬·엣지를 찾지 못하면 기본 브라우저 탭으로 연다."""
+    try:
+        exe = app_browser()
+        if exe:
+            subprocess.Popen([exe, "--app=" + url] + (["--start-maximized"] if big else []), close_fds=True)
+            return
+    except Exception:
+        traceback.print_exc()
+    webbrowser.open(url)
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--auto-exit", action="store_true")
+    a.add_argument("--open-browser", action="store_true")
+    a.add_argument("--watch-pid", type=int, default=0)
+    a = a.parse_args()
+    store.ensure()
+    was = store.migrate()
+    if sys.stdout is None or sys.stderr is None:  # pythonw에는 출력 창이 없다
+        log = store.DATA / "server.log"
+        if log.exists() and log.stat().st_size > 1_000_000:
+            os.replace(log, log.with_name("server.old.log"))
+        sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)
+    url = "http://127.0.0.1:%d/" % PORT
+    if running():
+        if a.open_browser:
+            show(url)
+        return 0
+    try:
+        srv = Server(("127.0.0.1", PORT), Handler)
+    except OSError as e:
+        print("포트 %d을 열지 못했습니다. HomeDesk_종료.bat을 실행한 뒤 다시 켜 주세요." % PORT, e)
+        return 1
+    print(dt.datetime.now().isoformat(timespec="seconds"), "Home Desk", VERSION, "시작", url)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=lambda: (_quiet(store.backup_daily), _quiet(shortcuts.refresh if was < 6 else shortcuts.heal)), daemon=True).start()
+    if a.open_browser:
+        show(url)
+    watch = Watch(a.watch_pid)
+    try:
+        while not (a.auto_exit and TABS.expired()):
+            if watch.gone():
+                _quiet(taskbar)
+                TABS.forget()
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    with store.LOCK:  # 저장 중이면 끝날 때까지 기다린다
+        srv.shutdown()
+    print(dt.datetime.now().isoformat(timespec="seconds"), "종료")
+    return 0
+
+
+def _quiet(fn):
+    try:
+        fn()
+    except Exception:
+        traceback.print_exc()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

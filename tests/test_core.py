@@ -1,0 +1,487 @@
+import datetime as dt, json, os, sys, tempfile, time, unittest
+from pathlib import Path
+
+TMP = tempfile.mkdtemp()
+os.environ["HOMEDESK_DATA"] = TMP
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from hd import cal, claudelink, dock, peicon, shortcuts, store, usage
+import server
+
+
+class Percent(unittest.TestCase):
+    def test_values(self):
+        for line, want in (("100% 남음", 0), ("97% 남음", 3), ("97%가 남았습니다", 3), ("14% used", 14), ("23% 사용됨", 23), ("35% remaining", 65), ("12% left", 88),
+                           ("남은 사용량 40%", 60), ("남은 시간 2시간, 30% 사용", 30), ("남은 사용량 40% 사용", 40), ("사용량 없음", None), ("250% 할인", None)):
+            self.assertEqual(usage.percent(line), want, line)
+
+    def test_reset(self):
+        for line, want in (("초기화될 때까지 여유 있게 사용하세요", None), ("오후 4:35에 초기화", "오후 4:35"), ("초기화: 1월 6일 오후 8:35", "1월 6일 오후 8:35"),
+                           ("5시간 1분 후 초기화", "5시간 1분 후"), ("Resets in 2 hr 14 min", "in 2 hr 14 min"), ("Resets Thu 4:00 PM", "Thu 4:00 PM"),
+                           ("(목) 오후 4:00에 재설정", "목 오후 4:00"), ("Resets Jan 6, 8:35 PM", "Jan 6, 8:35 PM")):
+            self.assertEqual(usage.reset_text(line), want, line)
+        now = dt.datetime(2027, 1, 1, 15, 0)
+        self.assertEqual(usage.reset_time("오후 4:35", now), dt.datetime(2027, 1, 1, 16, 35).timestamp())
+        self.assertEqual(usage.reset_time("오전 12:10", now), dt.datetime(2027, 1, 2, 0, 10).timestamp())
+        self.assertEqual(usage.reset_time("5시간 1분 후", now), dt.datetime(2027, 1, 1, 20, 1).timestamp())
+        self.assertEqual(usage.reset_time("in 2 hr 14 min", now), dt.datetime(2027, 1, 1, 17, 14).timestamp())
+        self.assertIsNone(usage.reset_time("1월 6일 오후 8:35", now))
+
+    def test_paste(self):
+        en = "Plan usage limits\nCurrent session\nResets in 2 hr 14 min\n46% used\nWeekly limits\nAll models\nResets Thu 4:00 PM\n31% used\nOpus only\n5% used"
+        self.assertEqual(usage.parse_paste(en), {"short": {"pct": 46, "reset": "in 2 hr 14 min"}, "week": {"pct": 31, "reset": "Thu 4:00 PM"}})
+        ko = "5시간 사용 한도\n97% 남음\n초기화 오후 4:35\n주간 사용 한도\n80% 남음\n초기화 1월 6일 오후 8:35"
+        self.assertEqual(usage.parse_paste(ko), {"short": {"pct": 3, "reset": "오후 4:35"}, "week": {"pct": 20, "reset": "1월 6일 오후 8:35"}})
+        self.assertEqual(usage.parse_paste("아무 내용"), {"short": None, "week": None})
+
+    def test_codex(self):
+        home = Path(tempfile.mkdtemp())
+        d = home / "sessions/2027/01/01"
+        d.mkdir(parents=True)
+        soon = int(time.time()) + 3600
+        row = lambda p: json.dumps({"timestamp": "2027-01-01T01:00:00Z", "payload": {"type": "token_count", "rate_limits": p}})
+        (d / "rollout-a.jsonl").write_text(row({"primary": {"used_percent": 9, "window_minutes": 300, "resets_at": soon}}) + "\n" +
+                                           row({"primary": {"used_percent": 12, "window_minutes": 300, "resets_at": soon}, "secondary": {"used_percent": 50, "window_minutes": 10080, "resets_at": 1000}}) + "\n" + row(None) + "\n{깨진 줄 \"rate_limits\"")
+        got = usage.codex(home)["windows"]
+        self.assertEqual((got[0]["pct"], got[0]["label"]), (12, "5시간"))
+        self.assertEqual((got[1]["pct"], got[1].get("renewed")), (0, True))
+        self.assertIsNone(usage.codex(home / "none"))
+
+
+class Band(unittest.TestCase):
+    def test_shared_files(self):
+        os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()
+        d = usage.band_dir()
+        d.mkdir()
+        home = Path(tempfile.mkdtemp())
+        from unittest import mock
+        soon, past = (dt.datetime.fromtimestamp(time.time() + n, dt.timezone.utc).isoformat() for n in (3600, -60))
+        f = home / ".handoff-band" / "claude-usage.json"
+        with mock.patch.object(usage.Path, "home", lambda: home):
+            (d / "claude-usage.json").write_text(json.dumps({"at": time.time(), "limits": [{"kind": "five_hour", "percentUsed": 99, "resetsAt": soon}]}))
+            self.assertIsNone(usage.band_claude())  # 옛 자리는 읽지 않는다
+            f.parent.mkdir()
+            put = lambda at, *L: f.write_text(json.dumps({"at": at, "limits": list(L)}))
+            five, week = {"kind": "five_hour", "percentUsed": 46.2, "resetsAt": soon}, {"kind": "seven_day", "percentUsed": 31, "resetsAt": None}
+            put(time.time() - 1500, week, five)
+            got = usage.claude()
+            self.assertEqual([(w["label"], w["pct"]) for w in got["windows"]], [("5시간", 46.2), ("주간", 31)])
+            self.assertTrue(1490 < time.time() - got["at"] < 1510)
+            put(time.time(), dict(five, resetsAt=past), week)
+            self.assertEqual([w["pct"] for w in usage.claude()["windows"]], [0, 31])  # 초기화 시각이 지나면 0%
+            put(time.time(), {"kind": "five_hour", "percentUsed": 0, "resetsAt": None, "none": True}, week)
+            self.assertEqual([w["label"] for w in usage.claude()["windows"]], ["주간"])
+            put(time.time(), {"kind": "five_hour"}, 5, week)
+            self.assertEqual([w["label"] for w in usage.claude()["windows"]], ["주간"])  # 한 줄이 이상해도 나머지는 보인다
+            for bad in ("{", "[]", "{}", '{"at": 1, "limits": null}', ""):
+                f.write_text(bad)
+                self.assertIsNone(usage.band_claude(), bad)
+            put(time.time(), week)
+            self.assertEqual(usage.claude()["windows"][0]["pct"], 31)  # 다음에 다시 읽으면 나온다
+        out = "Gemini models\tFive Hour Limit Remaining\t97%\t" + soon + "\nGemini models\tWeekly Limit Remaining\t80%\t1970-01-01T00:00:00Z\nOther models\tWeekly Limit Remaining\t1%\tx"
+        rows = usage.parse_agy(out)
+        self.assertEqual([r[:2] for r in rows], [["five_hour", 3], ["seven_day", 20]])
+        (d / "gemini-usage.json").write_text(json.dumps({"at": time.time(), "rows": rows + [["seven_day", "none", None]]}))
+        g = usage.gemini()["windows"]
+        self.assertEqual([(w["pct"], bool(w["reset"])) for w in g], [(3, True), (20, False)])
+
+
+ICS = """BEGIN:VCALENDAR\r
+VERSION:2.0\r
+BEGIN:VTIMEZONE\r
+TZID:Asia/Seoul\r
+BEGIN:STANDARD\r
+DTSTART:19700101T000000\r
+END:STANDARD\r
+END:VTIMEZONE\r
+BEGIN:VEVENT\r
+UID:weekly\r
+DTSTART;TZID=Asia/Seoul:20261204T100000\r
+DTEND;TZID=Asia/Seoul:20261204T110000\r
+RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20270115T010000Z\r
+EXDATE;TZID=Asia/Seoul:20270108T100000\r
+SUMMARY:주간 회의\\, 원고\r
+BEGIN:VALARM\r
+DESCRIPTION:알림\r
+END:VALARM\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:weekly\r
+RECURRENCE-ID;TZID=Asia/Seoul:20270101T100000\r
+DTSTART;TZID=Asia/Seoul:20270102T150000\r
+DTEND;TZID=Asia/Seoul:20270102T160000\r
+SUMMARY:주간 회의(옮김)\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:birth\r
+DTSTART;VALUE=DATE:20200110\r
+RRULE:FREQ=YEARLY\r
+SUMMARY:엄마 생일\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:utc\r
+DTSTART:20270131T160000Z\r
+DTEND:20270131T170000Z\r
+SUMMARY:긴 제목이 다음 줄로 이어\r
+ 지는 일정\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:trip\r
+DTSTART;VALUE=DATE:20261230\r
+DTEND;VALUE=DATE:20270103\r
+SUMMARY:여행\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:bad\r
+DTSTART:엉터리\r
+SUMMARY:깨진 일정\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+
+
+class Calendar(unittest.TestCase):
+    def setUp(self):
+        os.environ["TZ"] = "Asia/Seoul"
+        if not hasattr(time, "tzset"):
+            self.skipTest("Windows에서는 시간대를 바꿔 시험할 수 없음")
+        time.tzset()
+
+    def test_expand(self):
+        got = {(e["title"], e["start"]) for e in cal.parse(ICS, dt.date(2027, 1, 1), dt.date(2027, 2, 1))}
+        self.assertEqual(got, {("주간 회의, 원고", "2027-01-15T10:00"), ("주간 회의(옮김)", "2027-01-02T15:00"), ("엄마 생일", "2027-01-10T00:00"), ("여행", "2026-12-30T00:00")})
+        feb = cal.parse(ICS, dt.date(2027, 2, 1), dt.date(2027, 3, 1))
+        self.assertEqual([(e["title"], e["start"]) for e in feb], [("긴 제목이 다음 줄로 이어지는 일정", "2027-02-01T01:00")])
+
+    def test_partial_failure(self):
+        real = cal.net.get
+        cal.net.get = lambda u, **k: (ICS.encode(), u, {}) if "ok" in u else (_ for _ in ()).throw(OSError("끊김"))
+        try:
+            cs = [{"id": str(i), "url": store.seal(u), "on": True} for i, u in enumerate(("https://ok/a.ics", "https://bad/b.ics", "https://ok/c.ics"))]
+            r = cal.collect(cs, dt.date(2027, 1, 1), dt.date(2027, 2, 1))
+        finally:
+            cal.net.get = real
+        self.assertEqual(len(r["events"]), 4)
+        self.assertEqual([bool(s["error"]) for s in r["status"]], [False, True, False])
+
+    def test_secret_not_exposed(self):
+        s = server.calendars({"op": "add", "name": "개인", "url": "https://calendar.google.com/private-abc/basic.ics"})
+        self.assertNotIn("private-abc", json.dumps(s))
+        self.assertNotIn("url", s["calendars"][0])
+        self.assertNotIn("private-abc", (Path(TMP) / "settings.json").read_text("utf-8"))
+
+
+class Shortcuts(unittest.TestCase):
+    def test_import_and_forget(self):
+        desk = Path(tempfile.mkdtemp())
+        (desk / "교보 CMS.url").write_bytes("[InternetShortcut]\r\nURL=https://example.com/교보\r\n".encode("cp949"))
+        (desk / "게임.url").write_text("[InternetShortcut]\nURL=steam://rungameid/10\n")
+        (desk / "프로그램.lnk").write_bytes(b"L\0\0\0")
+        (desk / "메모.txt").write_text("x")
+        os.environ["HOMEDESK_DESKTOP"] = str(desk)
+        shortcuts.fetch_icons = lambda items: None
+        found = shortcuts.scan("desktop")
+        self.assertEqual({(f["name"], f["kind"]) for f in found}, {("교보 CMS", "web"), ("게임", "app"), ("프로그램", "app")})
+        tab = store.load("bookmarks")["tabs"][1]["id"]
+        r = shortcuts.edit({"op": "import", "tab": tab, "ids": [f["id"] for f in found]})
+        self.assertEqual(r["added"], 3)
+        for f in desk.iterdir():
+            f.unlink()
+        items = store.load("bookmarks")["tabs"][1]["items"]
+        app = next(i for i in items if i["name"] == "프로그램")
+        self.assertTrue(shortcuts.target_of(app).exists())
+        shortcuts.edit({"op": "drop", "id": app["id"]})
+        self.assertFalse(shortcuts.target_of(app).exists())
+
+    def test_game_icons(self):
+        d, png = Path(tempfile.mkdtemp()), b"\x89PNG\r\n\x1a\n" + b"0" * 40
+        ico = d / "게임 아이콘.ico"
+        ico.write_bytes(b"\0\0\1\0" + b"1" * 40)
+        u = d / "a.url"
+        u.write_bytes(("[{000214A0-0000-0000-C000-000000000046}]\r\nProp3=19,0\r\n[InternetShortcut]\r\nIDList=\r\nIconIndex=0\r\nURL=steam://rungameid/292030\r\nIconFile=%s\r\n" % ico).encode("utf-8"))
+        self.assertEqual(shortcuts.url_icon(u), ico.read_bytes())
+        ico.unlink()
+        os.environ["HOMEDESK_STEAM"] = str(d)
+        self.assertIsNone(shortcuts.url_icon(u))
+        c = d / "appcache/librarycache/292030"
+        c.mkdir(parents=True)
+        (c / "header.jpg").write_bytes(b"\xff\xd8\xffheader")
+        (c / ("a" * 40 + ".jpg")).write_bytes(b"\xff\xd8\xfficon")
+        self.assertEqual(shortcuts.url_icon(u), b"\xff\xd8\xfficon")
+        store.ensure()
+        (store.DATA / "links" / "g.url").write_bytes(u.read_bytes())
+        self.assertEqual(shortcuts.app_icons([{"id": "g", "name": "위쳐", "kind": "app", "link": "g.url"}]), {"g": b"\xff\xd8\xfficon"})
+
+    def test_program_icon(self):
+        try:
+            import setuptools
+        except ImportError:
+            self.skipTest("아이콘이 든 시험용 exe 없음")
+        self.assertEqual(peicon.read_lnk(Path(__file__).parent / 'sample.lnk')['target'], 'E:\\GAME\\Diablo IV\\Diablo IV Launcher.exe')
+        # 아이콘이 없는 exe와 망가진 파일에서도 멈추지 않아야 한다
+        self.assertIsNone(peicon.ico_from_pe(Path(setuptools.__file__).parent / "cli-64.exe"))
+        bad = Path(tempfile.mkdtemp()) / "b.exe"
+        bad.write_bytes(b"MZ" + b"\xff" * 200)
+        self.assertIsNone(peicon.ico_from_pe(bad))
+
+    def test_rejects(self):
+        for t in ("javascript:alert(1)", "file:///c:/x", "/etc/passwd", "C:\\없는파일.exe", "ftp://a"):
+            with self.assertRaises(ValueError):
+                shortcuts.make("x", t)
+        self.assertEqual(shortcuts.make("", "example.com/a")["url"], "https://example.com/a")
+
+    def test_icon_links(self):
+        h = '<link rel="shortcut icon" href="/s.ico"><link rel=apple-touch-icon href="/a.png"><link sizes="192x192" rel="icon" href="b.png?x=1&amp;y=2"><link rel="stylesheet" href="c.css">'
+        self.assertEqual(shortcuts.icon_links(h, "https://e.com/p/"), ["https://e.com/a.png", "https://e.com/p/b.png?x=1&y=2", "https://e.com/s.ico"])
+
+
+class Store(unittest.TestCase):
+    def test_layout(self):
+        pos = {"clock": [1, 1, 4, 5], "weather": [1, 5, 4, 15], "bm": [4, 1, 9, 15], "cal": [1, 15, 7, 25], "sto": [9, 1, 13, 6], "ai": [9, 6, 13, 15], "memo": [7, 15, 13, 20], "th": [7, 20, 13, 25], "vid": [10, 1, 13, 15], "res": [10, 1, 13, 15]}
+        server.set_settings({"pos": pos, "off": ["th", "이상한값"]})
+        server.set_settings({"theme": "dark"})
+        s = store.load("settings")
+        self.assertEqual((s["pos"], s["off"], s["theme"]), (pos, ["th"], "dark"))
+        with self.assertRaises(ValueError):
+            server.set_settings({"pos": dict(pos, bm=[4, 1, 99, 15])})
+
+    def test_broken_file_restores(self):
+        server.notes({"op": "add", "text": "백업될 메모"})
+        store.backup_daily()
+        (Path(TMP) / "notes.json").write_text("{깨짐", "utf-8")
+        self.assertEqual(store.load("notes")["notes"][0]["text"], "백업될 메모")
+        self.assertTrue(list(Path(TMP).glob("notes.broken-*")))
+
+    def test_notes(self):
+        d = server.notes({"op": "add", "text": "계약서 확인", "tags": ["#유통"], "due": "2027-01-04", "time": "09:30"})
+        n = d["notes"][0]
+        self.assertEqual((n["tags"], n["due"], n["time"]), (["유통"], "2027-01-04", "09:30"))
+        server.notes({"op": "trash", "id": n["id"]})
+        self.assertIsNone(next(x for x in server.notes({"op": "restore", "id": n["id"]})["notes"] if x["id"] == n["id"])["trash"])
+        with self.assertRaises(ValueError):
+            server.notes({"op": "add", "text": "  "})
+
+
+class Link(unittest.TestCase):
+    def test_keeps_previous_statusline(self):
+        home = Path(tempfile.mkdtemp())
+        os.environ["CLAUDE_CONFIG_DIR"] = str(home)
+        f, orig = home / "settings.json", {"model": "opus", "statusLine": {"type": "command", "command": "cat >/dev/null; echo 원래상태줄", "padding": 1}}
+        f.write_text(json.dumps(orig), "utf-8")
+        self.assertTrue(claudelink.connect()["linked"])
+        claudelink.connect()
+        now = json.loads(f.read_text("utf-8"))
+        self.assertEqual((now["model"], now["statusLine"]["padding"]), ("opus", 1))
+        import subprocess
+        r = subprocess.run(["sh", "-c", now["statusLine"]["command"]], input=json.dumps({"rate_limits": {"five_hour": {"used_percentage": 46.4, "resets_at": time.time() + 900}}}).encode(), capture_output=True)
+        self.assertEqual(r.stdout.decode().strip(), "원래상태줄", r.stderr)
+        self.assertEqual(usage.claude()["windows"][0]["pct"], 46.4)
+        claudelink.disconnect()
+        self.assertEqual(json.loads(f.read_text("utf-8")), orig)
+        f.write_text("{// 주석\n}", "utf-8")
+        with self.assertRaises(ValueError):
+            claudelink.connect()
+        self.assertEqual(f.read_text("utf-8"), "{// 주석\n}")
+
+
+class FakeWin:
+    """최소 폭 500, 그림자 여백 없음, 작업 영역 2560x1392인 가짜 화면."""
+    def __init__(self, order):
+        self.order, self.r, self.big, self.dead = order, {}, [], set()
+    def ready(self): pass
+    def windows(self): return [(h, t) for h, t in self.order if h not in self.dead]
+    def alive(self, h): return h not in self.dead
+    def minimized(self, h): return False
+    def work(self, h): return 0, 0, 2560, 1392
+    def scale(self, h): return 1
+    def bounds(self, h): return self.r[h]
+    def place(self, h, r): self.r[h] = (r[0], r[1], max(r[2], r[0] + 500), r[3])
+    def maximize(self, h): self.big.append(h)
+
+
+class Dock(unittest.TestCase):
+    def run_side(self, side, moved=False):
+        w = FakeWin([(1, "홈 • Threads"), (2, "Home Desk"), (3, "Threads 오래된 탭 - Chrome")])
+        seen = {}
+        def sleep(s):
+            if s == 1:
+                seen.update(w.r)
+                if moved:
+                    w.r[2] = (5, 5, 900, 900)
+                w.dead.add(1)
+        self.assertTrue(dock.arrange(w, side, dock._now["id"], sleep))
+        return w, seen
+    def test_side_by_side(self):
+        w, r = self.run_side("right")
+        self.assertEqual((r[2], r[1]), ((0, 0, 2060, 1392), (2060, 0, 2560, 1392)))
+        self.assertEqual(w.big, [2])
+        w, r = self.run_side("left")
+        self.assertEqual((r[1], r[2]), ((0, 0, 500, 1392), (500, 0, 2560, 1392)))
+        self.assertEqual(self.run_side("right", moved=True)[0].big, [])
+    def test_one_bad_icon_does_not_stop_others(self):
+        from unittest import mock
+        a, b = ({"id": x, "name": x, "kind": "app", "path": "/" + x + ".exe"} for x in "ab")
+        def read(p):
+            if p.name[0] == "a":
+                raise IndexError("깨진 파일")
+            return b"PNG"
+        with mock.patch.object(shortcuts, "direct_icon", read):
+            self.assertEqual(shortcuts.app_icons([a, b]), {"b": b"PNG"})
+
+    def test_gemini_beside_desktop_window(self):
+        w = FakeWin([(9, "홈 • Threads"), (1, "Google Gemini"), (2, "Home Desk")])
+        self.assertTrue(dock.arrange(w, "right", dock._now["id"], lambda s: w.dead.add(1) if s == 1 else None, site="gemini", width=620))
+        self.assertEqual((w.r[2], w.r[1], 9 in w.r), ((0, 0, 1940, 1392), (1940, 0, 2560, 1392), False))
+        s = server.set_settings({"threads": {"open": ["gemini", "이상한값"], "shares": {"threads": 40}, "width": 500}})["threads"]
+        self.assertEqual((s["open"], s["shares"], s["width"]), (["gemini"], {"threads": 40, "gemini": 50, "claude": 50, "chatgpt": 50}, 500))
+        s = server.set_settings({"threads": {"bot": "claude", "open": ["threads", "gemini", "claude"]}})["threads"]
+        self.assertEqual((s["bot"], s["open"]), ("claude", ["threads", "claude"]))
+
+    def test_background(self):
+        import base64
+        jpg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff" + b"0" * 50).decode()
+        g = server.background({"op": "add", "data": jpg})["bg"]
+        f = store.DATA / "backgrounds" / g["now"]
+        self.assertTrue(f.exists())
+        self.assertEqual(server.background({"op": "look", "dim": 40, "daily": True})["bg"]["dim"], 40)
+        with self.assertRaises(ValueError):
+            server.background({"op": "add", "data": base64.b64encode(b"<svg></svg>").decode()})
+        g = server.background({"op": "drop", "name": g["now"]})["bg"]
+        self.assertEqual((g["files"], g["now"], f.exists()), ([], "", False))
+
+    def test_missing(self):
+        self.assertFalse(dock.arrange(FakeWin([(2, "Home Desk")]), "right", dock._now["id"], lambda s: None))
+
+
+class Newer(unittest.TestCase):
+    def test_migrate(self):
+        f = store.DATA / "settings.json"
+        keep = f.read_bytes() if f.exists() else None
+        old = {"cities": [{"name": "서울", "lat": 37.5665, "lon": 126.978}], "off": ["th"], "bg": {"files": ["a.jpg"], "now": "a.jpg", "daily": False, "dim": 25, "glass": 86}, "threads": {"keywords": ["전자책"], "accounts": [], "open": ["threads", "youtube"]},
+               "pos": {"clock": [1, 1, 3, 5], "weather": [1, 5, 3, 15], "bm": [3, 1, 9, 15], "cal": [1, 15, 7, 25], "sto": [9, 1, 13, 6], "ai": [9, 6, 13, 15], "memo": [7, 15, 13, 25], "th": [10, 1, 13, 15]}}
+        f.write_text(json.dumps(old), "utf-8")
+        store.migrate()
+        s = store.load("settings")
+        self.assertEqual([c["name"] for c in s["cities"]], ["서울"])
+        self.assertEqual((s["pos"]["bm"], s["pos"]["vid"], s["pos"]["res"], s["pos"]["sto"], s["threads"]["open"], s["threads"]["keywords"]), ([3, 1, 5, 15], [5, 1, 9, 15], [9, 1, 11, 6], [11, 1, 13, 6], ["threads"], ["전자책"]))
+        self.assertEqual((s["bg"]["glass"], s["bg"]["now"]), (62, "a.jpg"))
+        server.clean_pos(s["pos"])
+        self.assertEqual(s["threads"]["every"], 600)
+        s["cities"] = [{"name": "서울", "lat": 37.5665, "lon": 126.978}]
+        store.save("settings", s)
+        store.migrate()  # 그 뒤에 직접 뺀 도시는 다시 넣지 않는다
+        self.assertEqual([c["name"] for c in store.load("settings")["cities"]], ["서울"])
+        f.write_bytes(keep) if keep else f.unlink()
+
+    def test_installer_icon(self):
+        import struct
+        from unittest import mock
+        ico = lambda w: struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", w % 256, w % 256, 0, 0, 1, 32, 4, 22) + b"data"
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / "NewShortcut1_85.exe", Path(d) / "ProTools.exe"
+            a.write_bytes(ico(48)); b.write_bytes(ico(256))
+            with mock.patch.object(shortcuts.peicon, "read_lnk", lambda p: {"icon": str(a), "index": 0, "target": str(b)}):
+                self.assertEqual(shortcuts.direct_icon("x.lnk"), ico(48))  # 이름은 .exe, 속은 그림
+                a.write_bytes(ico(32))
+                self.assertEqual(shortcuts.ico_width(shortcuts.direct_icon("x.lnk")), 256)
+                a.write_bytes(b"MZ")
+                self.assertEqual(shortcuts.ico_width(shortcuts.direct_icon("x.lnk")), 256)
+                b.unlink()
+                self.assertIsNone(shortcuts.direct_icon("x.lnk"))
+
+    def test_name(self):
+        self.assertEqual(server.set_settings({"name": "  나의   책상 "})["name"], "나의 책상")
+        w = FakeWin([(1, "Google Gemini"), (2, "나의 책상"), (3, "Home Desk")])
+        self.assertTrue(dock.arrange(w, "right", dock._now["id"], lambda s: w.dead.add(1) if s == 1 else None, site="gemini", width=620, me="나의 책상"))
+        self.assertIn(2, w.r)
+        self.assertEqual(server.set_settings({"name": " "})["name"], "Home Desk")
+
+    def test_exe_names(self):
+        from unittest import mock
+        for t, a, want in (("C:\\M\\Millie.exe", "", ["millie"]), ("C:\\M\\Update.exe", '--processStart "Millie Book.exe"', ["book", "update"]), ("C:\\a\\b.docx", "", [])):
+            with mock.patch.object(shortcuts, "target_of", lambda i: Path("x.lnk")), mock.patch.object(shortcuts.peicon, "read_lnk", lambda p: {"target": t, "args": a}):
+                self.assertEqual(shortcuts.exe_names({}), want)
+
+    def test_system(self):
+        from hd import system
+        class W:
+            t, c = (100, 1000), {10: 5, 11: 50, 12: 7}
+            def times(self): return self.t
+            def memory(self): return 6, 16
+            def rows(self): return [(1, 0, "explorer.exe"), (10, 1, "HomeDesk.exe"), (11, 10, "msedgewebview2.exe"), (12, 11, "msedgewebview2.exe"), (13, 1, "msedgewebview2.exe")]
+            def process(self, p): return (self.c[p], 100) if p in self.c else None
+        w = W()
+        a = system.measure(w, 999)
+        self.assertEqual((a["cpu"], a["mine"]), (None, {"mem": 300, "cpu": None}))
+        w.t, w.c = (150, 1200), {10: 7, 11: 58, 14: 900}
+        a = system.measure(w, 999)
+        self.assertEqual((a["cpu"], a["mine"]["cpu"], a["mem"]["total"]), (25.0, 5.0, 16))
+
+    def test_sensors(self):
+        from hd import sensors
+        S = lambda t, v, i: {"Text": t, "Value": v, "SensorId": i, "Children": []}
+        tree = {"Text": "Sensor", "Children": [{"Text": "PC", "ImageURL": "images_icon/computer.png", "Children": [
+            {"Text": "AMD Ryzen 7", "ImageURL": "images_icon/cpu.png", "Children": [{"Text": "Temperatures", "Children": [S("Core (Tctl/Tdie)", "61,4 °C", "/amdcpu/0/temperature/2"), S("CCD1", "70.0 °C", "/amdcpu/0/temperature/3")]}]},
+            {"Text": "Radeon", "ImageURL": "images_icon/amd.png", "Children": [S("GPU Core", "48.0 °C", "/gpu-amd/0/temperature/0"), S("GPU Core", "33.0 %", "/gpu-amd/0/load/0")]}]}]}
+        d = sensors.read_lhm(tree)
+        self.assertEqual((d["cpu"], d["gpu"]["name"], d["gpu"]["temp"], d["gpu"]["load"]), (61.4, "Radeon", 48.0, 33.0))
+        intel = {"Children": [S("CPU Core #1 Distance to TjMax", "53 °C", "/intelcpu/0/temperature/1"), S("CPU Package", "47 °C", "/intelcpu/0/temperature/0")]}
+        self.assertEqual(sensors.read_lhm(intel)["cpu"], 47)
+        self.assertEqual(sensors.read_lhm({}), {"cpu": None, "gpu": None})
+        self.assertEqual(sensors.merge({"name": "GPU", "load": 12, "temp": None, "mem": None}, d), {"name": "Radeon", "load": 12, "temp": 48.0, "mem": None})
+        self.assertIsNone(sensors.merge({"name": "GPU", "load": None, "temp": None, "mem": None}, None))
+        n = "pid_%d_luid_0x0_0xAB_phys_0_eng_%d_engtype_%s"
+        self.assertEqual(sensors.busiest([(n % (1, 0, "3D"), 20.0), (n % (2, 0, "3D"), 15.5), (n % (1, 3, "VideoDecode"), 30.0), ("_Total", 99)]), 35.5)
+        self.assertIsNone(sensors.busiest([]))
+
+    def test_events(self):
+        r = server.events({"op": "add", "title": "계약; 회의, 둘", "date": "2027-02-03", "start": "09:00", "end": "10:00", "repeat": "WEEKLY"})["events"][-1]
+        L = server.agenda({"from": "2027-02-01", "to": "2027-02-15"})["events"]
+        self.assertEqual([(e["start"], e["title"], e["kind"]) for e in L], [("2027-02-03T09:00", "계약; 회의, 둘", "work"), ("2027-02-10T09:00", "계약; 회의, 둘", "work")])
+        server.events({"op": "kind", "uid": "my-" + r["id"], "kind": "-"})
+        self.assertEqual(server.agenda({"from": "2027-02-01", "to": "2027-02-05"})["events"][0]["kind"], "-")
+        for bad in ({"title": ""}, {"title": "a", "date": ""}, {"title": "a", "date": "2027-02-03", "until": "2027-02-01"}):
+            with self.assertRaises(ValueError):
+                server.events(dict({"op": "add"}, **bad))
+        self.assertEqual(server.events({"op": "drop", "id": r["id"]})["events"], [])
+
+
+class AutoExit(unittest.TestCase):
+    def test_window_process_gone(self):
+        import subprocess
+        p = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        w = server.Watch(p.pid)
+        self.assertFalse(w.gone())
+        p.communicate(b"\n")
+        self.assertTrue(w.gone())
+        self.assertFalse(w.gone())  # 한 번만 알린다
+        t = [0]
+        T = server.Tabs(lambda: t[0])
+        T.beat("a"); T.forget()
+        t[0] = 7
+        self.assertTrue(T.expired())
+
+    def test_tabs(self):
+        t = [0]
+        T = server.Tabs(lambda: t[0])
+        def go(s):
+            r = False
+            for _ in range(s):
+                t[0] += 1
+                r = T.expired()
+            return r
+        self.assertFalse(go(60))
+        T.beat("a"); T.beat("b"); T.close("a")
+        self.assertFalse(go(100))
+        T.close("b")
+        self.assertFalse(go(5))
+        T.beat("c")  # 새로고침
+        self.assertFalse(go(20))
+        t[0] += 9999  # 절전
+        self.assertFalse(T.expired())
+        self.assertFalse(go(30))
+        T.beat("c"); T.close("c")
+        self.assertTrue(go(8))
+
+
+if __name__ == "__main__":
+    unittest.main()

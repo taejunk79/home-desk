@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko" data-theme="%THEME%" data-depth="%DEPTH%" style="--k:%SCALE%">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="hd-token" content="%TOKEN%">
+<title>%NAME%</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css?v=%V%">
+</head>
+<body>
+<div id="bg" aria-hidden="true"></div>
+<div class="root">
+<div id="offline" class="bar warn" role="alert" hidden><b>서버가 꺼져 있습니다.</b> 바탕화면의 바로가기로 다시 실행해 주세요. 켜지면 자동으로 이어집니다.</div>
+<header class="top">
+  <h1><button data-act="rename" id="me" title="이름 바꾸기">%NAME%</button></h1>
+  <div class="tools">
+    <div class="seg" id="themes"></div>
+    <div class="rel"><div class="seg" id="panes" role="group" aria-label="옆에 띄울 화면"></div><div class="pop" id="bots" hidden></div></div>
+    <button class="b" data-act="full" id="fullbtn" hidden>전체 화면</button>
+    <button class="b" data-act="bg-open">배경</button>
+    <button class="b" data-act="settings">설정</button>
+    <button class="b dark" data-act="layout" id="laybtn">카드 편집</button>
+  </div>
+</header>
+<div id="laybar" class="bar" hidden></div>
+<main class="g" id="grid">
+  <section class="card clock inv" data-card="clock" aria-label="시계·날짜"><div class="time" id="ck-time"></div>
+    <div class="ckd"><div id="ck-date"></div><div class="sunline" id="ck-sun"></div><div id="ck-sub"></div></div></section>
+  <section class="card weather" data-card="weather" aria-label="날씨"><div class="wx"><div class="scene" id="scene"></div><div class="index"><div class="wxh"><div class="tabs low" id="wx-tabs"></div><div class="seg flat" id="cities"></div></div><div class="page" id="wx"></div></div></div></section>
+  <section class="card bm" data-card="bm"><div class="hd"><h2>즐겨찾기</h2><div class="acts"><button class="b s" data-act="bm-import">가져오기</button><button class="b s" data-act="bm-edit" id="bm-edit">편집</button></div></div>
+    <div class="index"><div class="tabs" id="bm-tabs"></div><div class="page" id="bm-page"></div></div></section>
+  <section class="card cal" data-card="cal">
+    <div class="calmain"><div class="hd"><h2>달력</h2><div class="acts"><button class="b s" data-act="cal-today">오늘</button><button class="b s" data-act="cal-view" id="cal-view">주간</button></div></div>
+      <div class="mnav"><button data-act="cal-go" data-by="-1" aria-label="이전">‹</button><b id="cal-title"></b><button data-act="cal-go" data-by="1" aria-label="다음">›</button></div><div id="cal-grid" class="days"></div></div>
+    <aside class="agenda inv" aria-label="일정"><div class="agh"><span id="ag-num"></span><div><b id="ag-title"></b><small id="ag-sub"></small></div><button class="b s" data-act="cal-add">일정 추가</button></div>
+      <div class="sc" id="ag"></div><div class="agf" id="agf"></div></aside></section>
+  <section class="card sto" data-card="sto"><div class="hd"><h2>PC 저장공간</h2></div><div id="sto" class="drives"></div></section>
+  <section class="card ai" data-card="ai"><div class="hd"><h2>AI·구독</h2><span class="sub" id="ai-sub"></span></div>
+    <div class="index"><div class="tabs low" id="ai-tabs"></div><div class="page" id="ai-page"></div></div></section>
+  <section class="card memo" data-card="memo"><div class="hd"><h2>메모</h2><span class="sub" id="memo-sub"></span><button class="b s" data-act="note-new">새 메모</button></div>
+    <div class="split"><div class="mlist"><form id="memo-form" class="row"><input id="memo-in" aria-label="빠른 메모" placeholder="빠른 메모  #태그 @내일 !고정" autocomplete="off"><button class="b dark">저장</button></form>
+      <div class="chips" id="memo-tags"></div><div class="sc list" id="memos"></div></div>
+      <div class="mview" id="mview"></div></div></section>
+  <section class="card th" data-card="th"><div class="hd"><h2>Threads</h2><div class="acts"><div class="seg flat" id="th-side" role="group" aria-label="Threads 창 자리"></div><button class="b s on" data-act="th-open" id="th-open">옆에 열기</button></div></div><div class="sc" id="th"></div></section>
+  <section class="card vid" data-card="vid"><div class="hd"><h2>영상</h2><div class="acts"><button class="b s" data-act="vid-back" id="vid-back" hidden>뒤로</button><div class="seg flat" id="vid-tabs" role="group" aria-label="볼 곳"></div></div></div><div id="vid" class="vbox"></div></section>
+  <section class="card res" data-card="res"><div class="hd"><h2>PC 리소스</h2><span class="sub" id="res-sub"></span></div><div class="gauges" id="res"></div></section>
+</main>
+<footer class="tray" id="tray" aria-label="작업 막대" hidden>
+  <button class="tk" data-act="shell" data-k="start" title="Windows 시작 메뉴"><svg viewBox="0 0 24 24" class="win" aria-hidden="true"><path d="M4 4h7.500v7.500H4zM12.500 4H20v7.500h-7.500zM4 12.500h7.500V20H4zM12.500 12.500H20V20h-7.500z"/></svg><span>시작</span></button>
+  <button class="tk" data-act="shell" data-k="files" title="파일 탐색기"><svg viewBox="0 0 24 24" class="fold" aria-hidden="true"><path d="M3 6.500A1.500 1.500 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18z"/><path d="M3 11h18"/></svg><span>탐색기</span></button>
+  <div class="wins" id="wins"></div>
+  <div class="tkg">
+  <button class="tk" data-act="shell" data-k="net" id="tk-net" title="인터넷 설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.500a13 13 0 0 1 18 0M6.500 13a8 8 0 0 1 11 0M9.700 16.300a3.500 3.500 0 0 1 4.600 0M12 19.500h.01"/></svg><span>인터넷</span></button>
+  <button class="tk" data-act="shell" data-k="bluetooth" title="블루투스 연결"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l10 8-5 4V4l5 4-10 8"/></svg><span>블루투스</span></button>
+  <button class="tk" data-act="shell" data-k="quick" title="Windows 빠른 설정: 소리, 와이파이, 블루투스 켜고 끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l5 4V6l-5 4zM15.500 9.500a4 4 0 0 1 0 5M18 7a8 8 0 0 1 0 10"/></svg><span>빠른 설정</span></button>
+  <button class="tk" data-act="shell" data-k="settings" title="Windows 설정"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg><span>Windows 설정</span></button>
+  </div>
+  <div class="rel"><button class="tk" data-act="power" id="tk-power" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6.500a7.500 7.500 0 1 0 10 0"/></svg><span>전원</span></button>
+    <div id="power" class="pop right up" hidden><button data-act="full">전체 화면 끝내기<small>F11</small></button><button data-act="quit">프로그램 닫기</button><button data-act="shell" data-k="lock">잠금</button><button data-act="shell" data-k="sleep">절전</button><button data-act="shell" data-k="restart">다시 시작</button><button data-act="shell" data-k="shutdown">PC 종료</button></div></div>
+</footer>
+</div>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js?v=%V%" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,689 @@
+'use strict';
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+const TOKEN = $('meta[name=hd-token]').content, TAB = crypto.randomUUID(), pad = (n) => String(n).padStart(2, '0');
+const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const day = (s) => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+const plus = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const diff = (s) => Math.round((day(s) - day(iso(new Date()))) / 864e5), DOW = '일월화수목금토';
+const today = () => iso(new Date());
+const ago = (ts) => { const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60)); return m < 1 ? '방금' : m < 60 ? m + '분 전' : m < 1440 ? Math.round(m / 60) + '시간 전' : Math.round(m / 1440) + '일 전'; };
+const S = { set: null, bm: null, notes: [], subs: [], tab: 0, bmEdit: false, city: 0, day: today(), month: today().slice(0, 7), week: false, list: 'day', ev: [], calStatus: [], usage: {}, aiTab: 0, tag: '전체', lay: false, wins: [], full: false, wxTab: 0, mine: [] };
+
+const me = () => (S.set && S.set.name) || 'Home Desk';
+let toastT;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body === undefined ? { headers: { 'X-HD-Token': TOKEN } } : { method: 'POST', headers: { 'X-HD-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({ error: '응답을 읽지 못했습니다' }));
+  if (r.status === 403 && d.error === 'expired' && Date.now() - (+sessionStorage.hdReload || 0) > 10000) { sessionStorage.hdReload = Date.now(); location.reload(); }
+  if (!r.ok) throw new Error(d.error || '처리하지 못했습니다');
+  return d;
+}
+const say = (e) => toast(e instanceof TypeError ? '서버에 연결하지 못했습니다' : e.message);
+const run = (fn) => Promise.resolve().then(fn).catch(say);
+
+/* ── 그림 기호 ── */
+const IC = { clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', weather: '<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.500 4.300 4.300 0 0 0 7 18z"/>', bm: '<path d="M6 4h12v16l-6-4-6 4z"/>', cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', sto: '<rect x="4" y="5" width="16" height="6" rx="1.500"/><rect x="4" y="13" width="16" height="6" rx="1.500"/><path d="M8 8h.01M8 16h.01"/>', ai: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="3"/>', memo: '<path d="M6 4h9l4 4v12H6z"/><path d="M9 12h6M9 16h4"/>', th: '<path d="M5 6h14v10h-7l-4 3v-3H5z"/>', res: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', vid: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>' };
+$$('.card .hd').forEach((h) => h.insertAdjacentHTML('afterbegin', `<span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24">${IC[h.closest('.card').dataset.card]}</svg></span>`));
+function wi(c, dark) {
+  const sun = (x, y, k) => dark ? `<path transform="translate(${x} ${y}) scale(${k})" d="M2-8a8 8 0 1 0 6 11A7 7 0 0 1 2-8z" fill="#8f9bc4"/>` : `<g transform="translate(${x} ${y}) scale(${k})"><circle r="4.500" fill="#f0a63c"/><path d="M0-8v2M0 6v2M-8 0h2M6 0h2M-5.700-5.700l1.400 1.400M4.300 4.300l1.400 1.400M-5.700 5.700l1.400-1.400M4.300-4.300l1.400-1.400" stroke="#f0a63c" stroke-width="2" stroke-linecap="round"/></g>`;
+  const cloud = (y, f) => `<path transform="translate(0 ${y})" d="M7 17h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 8.500 4.300 4.300 0 0 0 7 17z" fill="${f}"/>`, G = '#9a9aa5', rain = '<path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3" stroke="#4b83e0" stroke-width="2" stroke-linecap="round"/>';
+  const b = c === 0 ? sun(12, 12, 1.15) : c < 3 ? sun(16, 8, .8) + cloud(3, G) : c === 3 ? cloud(0, G) : c < 50 ? cloud(-3, G) + `<path d="M5 18h14M7 21h10" stroke="${G}" stroke-width="2" stroke-linecap="round"/>` : (c > 67 && c < 78) || c === 85 || c === 86 ? cloud(-2, G) + '<path d="M8 19h.01M12 21h.01M16 19h.01" stroke="#6fa8ee" stroke-width="3" stroke-linecap="round"/>' : c > 94 ? cloud(-2, G) + '<path d="M13 13l-3 5h4l-3 5" fill="none" stroke="#f0a63c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' : cloud(-2, G) + rain;
+  return `<svg class="wi" viewBox="0 0 24 24" aria-hidden="true">${b}</svg>`;
+}
+
+/* 지금 날씨를 그린 장면. 낮과 밤, 구름의 양, 비·눈·안개·번개에 따라 달라진다 */
+function scene(c, lit) {
+  const fog = c >= 45 && c < 50, snow = (c > 67 && c < 78) || c === 85 || c === 86, storm = c > 94, wet = (c >= 50 && !snow), dull = c === 3 || fog || snow || wet, few = c === 1 || c === 2;
+  const sky = !lit ? (dull ? ['#1b2230', '#3a4558'] : ['#0d1730', '#34497a']) : storm ? ['#3a4152', '#717b8c'] : wet ? ['#4d6078', '#8fa1b3'] : snow ? ['#7f93ab', '#c9d5e1'] : dull ? ['#6a7d92', '#a9b7c4'] : ['#2f78c8', '#9fcdf0'];
+  const g = !lit ? ['#16233a', '#0e1828'] : snow ? ['#e9eff5', '#f8fbfd'] : dull ? ['#4a6157', '#374b43'] : ['#4f8a63', '#376a4b'];
+  const cloud = (x, y, k, f, o) => `<g class="drift"><path transform="translate(${x} ${y}) scale(${k})" opacity="${o}" fill="${f}" d="M12 40h62a16 16 0 0 0 2-32A24 24 0 0 0 31 9 17 17 0 0 0 12 40z"/></g>`;
+  const f = !lit ? '#5d6a82' : storm ? '#59616f' : wet ? '#aab5c1' : '#ffffff', rows = (n, draw) => Array.from({ length: n }, (_, i) => draw((i * 67) % 250, (i * 41) % 190 - 60, i)).join('');
+  const disc = lit ? '<circle cx="186" cy="38" r="30" fill="#ffe9a8" opacity=".35"/><circle cx="186" cy="38" r="18" fill="#ffd35c"/>' : '<circle cx="188" cy="34" r="15" fill="#f2f0dc"/><circle cx="181" cy="30" r="13" fill="#1b2a50"/>' + rows(16, (x, y, i) => `<circle cx="${x}" cy="${(i * 23) % 70 + 5}" r="${i % 3 ? .8 : 1.300}" fill="#fff" opacity=".8"/>`);
+  return `<svg viewBox="0 0 240 130" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="${sky[0]}"/><stop offset="1" stop-color="${sky[1]}"/></linearGradient></defs><rect width="240" height="130" fill="url(#sky)"/>${dull ? '' : disc}
+${few ? cloud(128, 34, .85, f, .95) + cloud(40, 14, .5, f, .7) : ''}${dull ? cloud(20, 4, 1, f, .75) + cloud(150, 2, 1.050, f, .8) + cloud(92, 20, 1.200, f, .95) : ''}
+<path d="M0 104C40 84 78 92 120 100S200 88 240 96V130H0z" fill="${g[0]}"/><path d="M0 116C50 104 110 118 160 110S220 108 240 112V130H0z" fill="${g[1]}"/>
+${wet ? `<g class="fall" stroke="#d7e6f7" stroke-width="${c < 58 ? 1 : 1.600}" stroke-linecap="round" opacity=".8">${rows(c < 58 ? 24 : 40, (x, y) => `<path d="M${x} ${y}v60" stroke-dasharray="8 52"/>`)}</g>` : ''}${snow ? `<g class="fall slow" fill="#fff">${rows(44, (x, y, i) => `<circle cx="${x}" cy="${y}" r="${i % 3 ? 1.500 : 2.400}"/><circle cx="${x}" cy="${y + 60}" r="${i % 3 ? 1.500 : 2.400}"/>`)}</g>` : ''}
+${storm ? '<path d="M176 44l-15 27h13l-9 25 27-34h-14l9-18z" fill="#ffd35c"/>' : ''}${fog ? '<g class="drift" stroke="#eef2f5" stroke-width="7" stroke-linecap="round" opacity=".55"><path d="M10 66h150M70 82h170M0 98h180"/></g>' : ''}</svg>`;
+}
+
+/* ── 시계 ── */
+function sun(date, lat, lon, alt) {
+  const r = Math.PI / 180, n = Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 864e5 - 10957), M = (357.5291 + .98560028 * (n - lon / 360)) % 360;
+  const C = 1.9148 * Math.sin(M * r) + .02 * Math.sin(2 * M * r) + .0003 * Math.sin(3 * M * r), L = (M + C + 282.9372) % 360;
+  const noon = n + .0008 - lon / 360 + .0053 * Math.sin(M * r) - .0069 * Math.sin(2 * L * r), dec = Math.asin(Math.sin(L * r) * Math.sin(23.4397 * r));
+  const c = (Math.sin(alt * r) - Math.sin(lat * r) * Math.sin(dec)) / (Math.cos(lat * r) * Math.cos(dec));
+  if (c < -1 || c > 1) return null;
+  const w = Math.acos(c) / r / 360, at = (j) => new Date((j + 10957.5) * 864e5);
+  return [at(noon - w), at(noon + w)];
+}
+function clock() {
+  const d = new Date(), c = S.set.cities[0], hm = (x) => x.getHours() + ':' + pad(x.getMinutes());
+  $('#ck-time').textContent = hm(d);
+  $('#ck-date').textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${DOW[d.getDay()]}요일`;
+  const mark = () => { const ln = $('#ck-sun'), mk = clock.sun; if (mk) { const v = Math.max(0, Math.min(100, (d - mk[0]) / (mk[1] - mk[0]) * 100)); $('u', ln).style.width = v + '%'; $('s', ln).style.left = v + '%'; } };
+  const key = iso(d) + c.name; if (clock.key === key) return mark(); clock.key = key;
+  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 4 - (d.getDay() || 7)), wk = Math.ceil(((t - new Date(t.getFullYear(), 0, 1)) / 864e5 + 1) / 7);
+  const a = sun(d, c.lat, c.lon, -.833), g = sun(d, c.lat, c.lon, 6), b = sun(d, c.lat, c.lon, -6);
+  clock.sun = a; $('#ck-sun').innerHTML = a ? `<span aria-label="일출">${hm(a[0])}</span><i><u></u><s></s></i><span aria-label="일몰">${hm(a[1])}</span>` : '';
+  const len = a && Math.round((a[1] - a[0]) / 6e4);
+  $('#ck-sub').textContent = `${c.name} · ${['겨울', '봄', '여름', '가을'][Math.floor(((d.getMonth() + 1) % 12) / 3)]} · ${wk}주차` + (a ? ` · 낮 ${Math.floor(len / 60)}시간 ${len % 60}분` : '');
+  mark();
+  if (a && g && b) $('[data-card=clock]').title = `골든아워 ${hm(a[0])}~${hm(g[0])}, ${hm(g[1])}~${hm(a[1])}\n블루아워 ${hm(b[0])}~${hm(a[0])}, ${hm(a[1])}~${hm(b[1])}`;
+}
+
+/* 카드 크기에 맞춰 안의 글자·아이콘·여백을 함께 줄이고 늘린다. 값은 글자가 보통 크기일 때의 [가로, 세로] 칸이며,
+   이보다 작아지면 바로 줄고 커지면 조금씩 는다. 시계는 스스로 맞추고, 영상은 사이트가 그리므로 뺀다 */
+const COMFY = { weather: [10, 2], bm: [10, 3], cal: [10, 6], sto: [5, 2], ai: [5, 3], memo: [10, 6], res: [5, 2], th: [7, 2] };
+function fitCards() {
+  if (!S.set) return; const u = parseFloat(getComputedStyle(document.documentElement).fontSize), fixed = getComputedStyle($('#laybtn')).display === 'none', wide = !$('#grid').classList.contains('cu') && matchMedia('(min-aspect-ratio:21/10) and (min-width:1600px)').matches, low = Math.min(1, Math.max(.7, 11.2 / u)), p = P();
+  for (const c of $$('.card')) {
+    const k = c.dataset.card, q = COMFY[k]; if (!q || c.hidden) continue; const m = Math.min((p[k][3] - p[k][1]) / q[0], (p[k][2] - p[k][0]) / q[1]);
+    const z = fixed || wide ? 1 : Math.round((m < 1 ? Math.max(low, m ** .65) : Math.min(1.2, m ** .5)) * 100) / 100;
+    if (+(c.style.zoom || 1) !== z) { c.style.zoom = z; c.style.setProperty('--z', z); }
+  }
+}
+
+/* 색인이 둘뿐인 카드(날씨, AI·구독)는 넓거나 높아지면 색인을 접고 둘을 함께 보여 준다. 크기는 글자 크기(rem)로 잰다 */
+/* 색인과 내용이 만나는 높이를 화면의 픽셀에 딱 맞춘다. 픽셀 중간에 걸리면 반투명한 두 면 사이에 가는 줄이 보인다 */
+function seam() {
+  const r = devicePixelRatio || 1;
+  $$('.index').forEach((x) => {
+    const t = x.querySelector('.tabs'); const p = x.querySelector('.page'); if (!t || !p || !t.offsetParent) return;
+    x.style.paddingTop = ''; const y = p.getBoundingClientRect().top * r; const gap = Math.ceil(y - .01) - y; if (gap < .01) return;
+    const z = +(x.closest('.card').style.zoom || 1); x.style.paddingTop = `${gap / r / z}px`;
+  });
+}
+function open2(q, wide, tall) {
+  const x = $(q).closest('.index'), u = parseFloat(getComputedStyle(document.documentElement).fontSize), m = x.offsetWidth / u >= wide ? 'row' : x.offsetHeight / u >= tall ? 'col' : '';
+  x.classList.toggle('open2', !!m); x.dataset.m = m; return m;
+}
+const both = (L) => L.map(([n, h]) => `<section><h3>${n}</h3>${h}</section>`).join('');
+
+/* ── 날씨 ── */
+const sky = (c) => c === 0 ? '맑음' : c < 3 ? '구름 조금' : c === 3 ? '흐림' : c < 50 ? '안개' : c < 58 ? '이슬비' : c < 68 ? '비' : c < 78 ? '눈' : c < 83 ? '소나기' : c < 87 ? '눈' : '뇌우';
+function cities() {
+  const L = S.set.cities; $('#cities').innerHTML = (L.length < 2 ? '' : L.map((c, i) => `<button data-act="city" data-i="${i}" aria-pressed="${i === S.city}" class="${i === S.city ? 'on' : ''}">${esc(c.name)}</button>`).join('')) + '<button data-act="city-open" class="more" title="날씨 지역 추가·삭제">＋ 지역</button>';
+  $('#wx-tabs').innerHTML = ['시간별', '주간'].map((n, i) => `<button class="tb${i === S.wxTab ? ' on' : ''}" data-act="wx-tab" data-i="${i}" aria-pressed="${i === S.wxTab}">${n}</button>`).join('');
+}
+function drawWx() {
+  cities(); const w = S.wx, c = S.set.cities[S.city]; if (!w) return;
+  const r = Math.round, h = w.hourly, i = Math.max(0, h.time.findIndex((t) => t >= w.current.time.slice(0, 13))), at = new Date(w.at * 1000), rain = (v) => `<small class="pr${v >= 40 ? ' wet' : ''}">${v ?? 0}%</small>`;
+  $('#scene').innerHTML = `${scene(w.current.weather_code, w.current.is_day !== 0)}<div class="deg">${r(w.current.temperature_2m)}°</div><b>${esc(c.name)} · ${sky(w.current.weather_code)}</b><span>체감 ${r(w.current.apparent_temperature)}° · 습도 ${w.current.relative_humidity_2m}%</span><span>${w.stale ? '전에 받은 날씨' : `${at.getHours()}:${pad(at.getMinutes())} 갱신`} · 바람 ${w.current.wind_speed_10m}m/s</span>`;
+  const cell = (on, t, tip, ic, body) => `<div class="${on ? 'now' : ''}" title="${tip}"><span>${t}</span>${ic}${body}</div>`;
+  const week = () => `<div class="wk">${w.daily.time.map((d, k) => cell(!k, k ? DOW[day(d).getDay()] : '오늘', sky(w.daily.weather_code[k]), wi(w.daily.weather_code[k]), `<b>${r(w.daily.temperature_2m_max[k])}° <i>${r(w.daily.temperature_2m_min[k])}°</i></b>${rain(w.daily.precipitation_probability_max[k])}`)).join('')}</div>`;
+  const hours = () => `<div class="wk">${[0, 3, 6, 9, 12, 15, 18, 21].filter((k) => h.time[i + k]).map((k) => { const n = i + k, H = +h.time[n].slice(11, 13), code = (h.weather_code || [])[n] ?? 0; return cell(!k, k ? H + '시' : '지금', sky(code), wi(code, H < 7 || H > 18), `<b>${r(k ? h.temperature_2m[n] : w.current.temperature_2m)}°</b>${rain((h.precipitation_probability || [])[n])}`); }).join('')}</div>`;
+  $('#wx').innerHTML = open2('#wx', 46, 16) ? both([['시간별', hours()], ['주간', week()]]) : S.wxTab ? week() : hours();
+}
+async function weather() {
+  const mine = S.city, c = S.set.cities[mine]; cities();
+  try { const w = await api(`weather?lat=${c.lat}&lon=${c.lon}`); if (mine !== S.city) return; S.wx = w; drawWx(); } catch (e) { if (mine === S.city) { S.wx = null; $('#scene').innerHTML = ''; $('#wx').innerHTML = `<div class="empty">${esc(e instanceof TypeError ? '서버에 연결하지 못했습니다' : e.message)}</div><button class="b s" data-act="wx-again">다시 시도</button>`; } }
+}
+
+/* ── 즐겨찾기 ── */
+const PAL = ['#2f6b4f', '#2b62c9', '#a63d78', '#1e6f9f', '#8a5a00', '#6a4bb5', '#45526a', '#a8452a'];
+const hue = (s) => PAL[[...s].reduce((a, c) => a + c.codePointAt(0), 0) % PAL.length];
+const face = (i) => i.icon ? `<i class="img"><img src="/icon/${esc(i.icon)}" alt="" draggable="false"></i>` : `<i style="background:${hue(i.name)}">${esc([...i.name][0].toUpperCase())}</i>`;
+const tab = () => S.bm.tabs[S.tab] || S.bm.tabs[S.tab = 0];
+function bookmarks() {
+  const t = tab(); $('#bm-edit').textContent = S.bmEdit ? '완료' : '편집'; $('#bm-edit').classList.toggle('on', S.bmEdit);
+  $('#bm-tabs').innerHTML = S.bm.tabs.map((x, i) => `<button class="tb${i === S.tab ? ' on' : ''}" data-act="tab" data-i="${i}" data-tab="${x.id}" aria-pressed="${i === S.tab}" title="${esc(x.name)}">${esc(x.name)}</button>`).join('') + '<button class="tb add" data-act="tab-add" aria-label="색인 추가">+</button>';
+  $('#bm-page').innerHTML = (S.bmEdit ? `<div class="tip"><span>항목을 누르면 고치고, 끌면 순서나 색인이 바뀝니다.</span><button class="b s" data-act="tab-move" data-by="-1" aria-label="색인 왼쪽으로">← 색인</button><button class="b s" data-act="tab-move" data-by="1" aria-label="색인 오른쪽으로">색인 →</button><button class="b s" data-act="tab-name">이름 바꾸기</button><button class="b s red" data-act="tab-drop">색인 삭제</button></div>` : '')
+    + `<div class="tiles">${t.items.map((i, k) => `<div class="wrap" data-id="${i.id}" data-k="${k}"${S.bmEdit ? ' draggable="true"' : ''}>${S.bmEdit ? `<button class="x" data-act="bm-drop" data-id="${i.id}" aria-label="${esc(i.name)} 빼기">×</button>` : ''}<button class="tile" data-act="${S.bmEdit ? 'bm-item' : 'bm-go'}" data-id="${i.id}" title="${esc(i.name + (i.url ? '\n' + i.url : ''))}">${face(i)}<span class="el">${esc(i.name)}</span></button></div>`).join('')}<button class="tile plus" data-act="bm-add"><i>+</i>추가</button></div>`
+    + (t.items.length ? '' : '<p class="empty">아직 비어 있습니다. <b>추가</b>로 사이트나 프로그램을 넣거나, 위의 <b>가져오기</b>로 바탕화면 바로가기를 한꺼번에 넣으세요.</p>');
+}
+const findItem = (id) => S.bm.tabs.flatMap((t) => t.items).find((i) => i.id === id);
+function openSite(u) { if (/^https?:\/\//i.test(u)) window.open(u, '_blank', 'noopener,noreferrer'); }
+async function go(id) { const i = findItem(id); if (!i) return; if (i.kind === 'web') return openSite(i.url); tell({ op: 'launching' }); const r = await api('launch', { id }); tell({ op: 'launched', exe: r.exe || [] }); toast(i.name + ' 실행'); }
+async function bm(body) {
+  const d = await api('bookmarks', body); S.bm = d.bookmarks;
+  if (body.op === 'add_tab') S.tab = S.bm.tabs.findIndex((t) => t.id === d.tab);
+  S.tab = Math.min(S.tab, S.bm.tabs.length - 1); bookmarks(); if (d.pending) icons(); if (d.errors.length) toast(d.errors[0]); return d;
+}
+let iconT, iconN = 0;
+function icons() { clearTimeout(iconT); iconN = 0; const go = async () => { const d = await api('bookmarks').catch(() => null); if (d) { S.bm = d.bookmarks; if (!S.drag) bookmarks(); if (d.pending && iconN++ < 60) iconT = setTimeout(go, 1500); } }; iconT = setTimeout(go, 1200); }
+document.addEventListener('load', (e) => { const m = e.target; if (m.tagName === 'IMG' && m.closest('.tile i') && m.naturalWidth && m.naturalWidth < 40) m.parentNode.classList.add('small'); }, true);
+document.addEventListener('error', (e) => { const m = e.target; if (m.tagName === 'IMG' && m.closest('.tile')) { const i = findItem(m.closest('[data-id]').dataset.id); if (i) m.parentNode.outerHTML = face({ ...i, icon: null }); } }, true);
+function bmDrag() {
+  const box = $('.bm'); let id; const clear = () => $$('.over', box).forEach((x) => x.classList.remove('over'));
+  box.addEventListener('dragstart', (e) => { const w = e.target.closest('.wrap'); if (!w || !S.bmEdit) return; id = S.drag = w.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); });
+  box.addEventListener('dragover', (e) => { const t = e.target.closest('.wrap,.tb[data-tab]'); if (!id || !t) return; e.preventDefault(); clear(); t.classList.add('over'); });
+  box.addEventListener('drop', (e) => { const t = e.target.closest('.wrap,.tb[data-tab]'); if (!id || !t) return; e.preventDefault(); const x = id; clear(); if (t.dataset.id === x) return; run(() => bm(t.dataset.tab ? { op: 'move', id: x, tab: t.dataset.tab } : { op: 'move', id: x, tab: tab().id, index: +t.dataset.k })); });
+  box.addEventListener('dragend', () => { id = S.drag = null; clear(); });
+}
+
+/* ── 대화상자 ── */
+const dlg = $('#dlg'); let onSubmit = null, dirty = null;
+function sheet(title, body, foot, submit, wide) {
+  dlg.className = wide ? 'wide' : ''; onSubmit = submit; dirty = null;
+  dlg.innerHTML = `<form novalidate style="display:contents"><div class="dh"><h2>${esc(title)}</h2><button type="button" data-act="close" aria-label="닫기">×</button></div><div class="db">${body}</div>${foot ? `<div class="df">${foot}</div>` : ''}</form>`;
+  if (!dlg.open) dlg.showModal(); const f = $('[autofocus]', dlg); if (f) f.focus();
+}
+const close = () => { if (dirty && dirty() && !confirm('저장하지 않은 내용이 있습니다. 닫을까요?')) return; dirty = null; dlg.close(); };
+dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+dlg.addEventListener('submit', (e) => { e.preventDefault(); if (onSubmit) run(() => onSubmit(e)); });
+const val = (n) => { const x = $(`[name=${n}]`, dlg); return x ? (x.type === 'checkbox' ? x.checked : x.value.trim()) : ''; };
+const field = (label, html) => `<label class="f"><span>${label}</span>${html}</label>`;
+const SAVE = '<span class="sp"></span><button type="button" class="b" data-act="close">취소</button><button class="b dark">저장</button>';
+
+function addItem() {
+  sheet(`"${tab().name}"에 추가`, `${field('이름', '<input name="name" autofocus placeholder="비워 두면 자동으로 정합니다">')}<div class="fs">${field('사이트 주소 또는 프로그램 위치', '<input name="target" placeholder="https://… 또는 C:\\…">')}<button type="button" class="b" data-act="pick">프로그램 찾기</button></div><p>사이트는 새 탭으로 열리고, 프로그램과 게임은 바로 실행됩니다. 아이콘은 자동으로 가져옵니다.</p>`, SAVE,
+    async () => { if (!val('target')) throw Error('사이트 주소나 프로그램 위치를 적어 주세요'); await bm({ op: 'add', tab: tab().id, name: val('name'), target: val('target') }); dlg.close(); });
+}
+function editItem(i) {
+  sheet('항목 고치기', `${field('이름', `<input name="name" value="${esc(i.name)}" autofocus>`)}${i.kind === 'web' ? field('사이트 주소', `<input name="target" value="${esc(i.url)}">`) : `<p>${esc(i.path || '바로가기로 실행되는 프로그램')}</p>`}
+<div class="fs">${field('색인', `<select name="tab">${S.bm.tabs.map((t) => `<option value="${t.id}"${t.items.some((x) => x.id === i.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}${field('아이콘 그림 바꾸기', '<input name="file" type="file" accept=".png,.jpg,.jpeg,.ico,.webp,.gif,.svg">')}</div>`,
+  '<button type="button" class="b" data-act="reicon">아이콘 다시 가져오기</button>' + SAVE, async () => {
+    const f = $('[name=file]', dlg).files[0], from = S.bm.tabs.find((t) => t.items.some((x) => x.id === i.id)).id;
+    if (f) { if (f.size > 3e6) throw Error('3MB보다 작은 그림을 골라 주세요'); const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); }); await bm({ op: 'icon', id: i.id, data }); }
+    await bm({ op: 'rename', id: i.id, name: val('name'), target: val('target') }); if (val('tab') !== from) await bm({ op: 'move', id: i.id, tab: val('tab') }); dlg.close();
+  }); dlg.dataset.id = i.id;
+}
+const askName = (title, v, ok) => sheet(title, field('이름', `<input name="name" value="${esc(v)}" maxlength="60" autofocus>`), SAVE, async () => { await ok(val('name')); dlg.close(); });
+async function importer(where) {
+  const chrome = where === 'html'; S.found = [];
+  const tabs = [['desktop', '바탕화면'], ['start', '시작 메뉴'], ['html', '크롬 즐겨찾기']].map(([k, n]) => `<button type="button" class="${k === where ? 'on' : ''}" data-act="bm-from" data-w="${k}">${n}</button>`).join('');
+  sheet('가져오기', `<div class="fs">${field('넣을 색인', `<select name="tab">${S.bm.tabs.map((t, i) => `<option value="${t.id}"${i === S.tab ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}</div><div class="chips">${tabs}</div>${chrome ? '<p>크롬 주소창에 chrome://bookmarks를 입력하고, 오른쪽 위 점 세 개 메뉴에서 <b>북마크 내보내기</b>로 저장한 파일을 고르세요.</p><input name="html" type="file" accept=".html,.htm">' : ''}<input name="filter" placeholder="목록에서 찾기" aria-label="목록에서 찾기"><div class="pick" id="pick"><p>${chrome ? '파일을 고르면 목록이 나옵니다.' : '찾는 중입니다…'}</p></div>`,
+    `<label class="ck"><input type="checkbox" name="all">보이는 것 모두</label><span class="sp"></span><button type="button" class="b" data-act="close">닫기</button><button class="b dark" id="pickn">0개 넣기</button>`, async () => {
+      const on = $$('#pick input:checked').map((x) => S.found[x.value]); if (!on.length) throw Error('넣을 항목을 골라 주세요');
+      const t = val('tab'), d = await bm(chrome ? { op: 'add_many', tab: t, items: on.map((x) => ({ name: x.name, target: x.url })) } : { op: 'import', tab: t, ids: on.map((x) => x.id) });
+      S.tab = S.bm.tabs.findIndex((x) => x.id === t); bookmarks(); dlg.close(); toast(d.added + '개를 넣었습니다' + (d.errors.length ? `. ${d.errors.length}개는 넣지 못했습니다` : ''));
+    }, true);
+  if (!chrome) { const f = await api('scan?where=' + where); if (dlg.open && $('#pick')) { S.found = f; picks(where === 'start' ? '시작 메뉴에서 바로가기를 찾지 못했습니다.' : '바탕화면에 바로가기가 없습니다.'); } }
+}
+const picks = (none) => { $('#pick').innerHTML = S.found.map((x, i) => `<label class="ck" data-n="${esc(x.name.toLowerCase())}"><input type="checkbox" value="${i}"><span class="el" title="${esc(x.url || x.name)}">${esc(x.name)}</span><small>${x.url || x.kind === 'web' ? '사이트' : '프로그램'}</small></label>`).join('') || `<p>${none}</p>`; };
+dlg.addEventListener('input', (e) => {
+  const n = e.target.name, vis = () => $$('#pick .ck').filter((x) => !x.hidden);
+  if (n === 'dim' || n === 'glass') document.documentElement.style.setProperty('--' + n, e.target.value + '%');
+  if (n === 'filter') { const q = e.target.value.trim().toLowerCase(); $$('#pick .ck').forEach((x) => { x.hidden = !x.dataset.n.includes(q); }); }
+  if (n === 'all') vis().forEach((x) => { $('input', x).checked = e.target.checked; });
+  if ($('#pickn')) $('#pickn').textContent = $$('#pick input:checked').length + '개 넣기';
+  if (n === 'text' && $('#checks')) checks();
+  if (n === 'paste') parsePaste(e.target.value);
+});
+const readKinds = () => $$('.krow', dlg).map((x) => ({ id: x.dataset.id, name: $('[name=kname]', x).value, color: $('[name=kcolor]', x).value, words: $('[name=kwords]', x).value.split(/[,\s]+/) }));
+dlg.addEventListener('change', (e) => {
+  const nm = e.target.name;
+  if (nm === 'allday') { for (const n of ['start', 'end']) $(`[name=${n}]`, dlg).disabled = e.target.checked; return; }
+  if (nm === 'date') { const u = $('[name=until]', dlg); if (u && u.value < e.target.value) u.value = e.target.value; return; }
+  if (/^k(name|color|words)$/.test(nm)) { run(async () => { S.set = await api('settings', { kinds: readKinds() }); calendar(); }); return; }
+  if (nm === 'autostart') { const b = e.target; run(async () => { try { b.checked = (await api('autostart', { on: b.checked })).on; toast(b.checked ? '이제 PC를 켜면 이 프로그램이 자동으로 열립니다' : '자동 실행을 껐습니다'); } catch (x) { b.checked = !b.checked; throw x; } }); return; }
+  if (nm === 'every') { run(async () => { await saveThreads({ ...pn(), every: +e.target.value }); pane(); }); return; }
+  if (nm === 'bgfile') { const L = [...e.target.files]; run(async () => { for (const [i, f] of L.entries()) { toast(`사진을 넣는 중입니다 (${i + 1}/${L.length})`); await bg({ op: 'add', data: await shrink(f) }); } }); return; }
+  if (nm === 'dim' || nm === 'glass') { run(async () => { S.set = await api('background', { op: 'look', [nm]: +e.target.value }); }); return; }
+  if (nm === 'daily') { run(() => bg({ op: 'look', daily: e.target.checked })); return; }
+  if (e.target.name === 'html' && e.target.files[0]) run(async () => { const d = new DOMParser().parseFromString(await e.target.files[0].text(), 'text/html'), seen = new Set(); S.found = $$('a[href^="http"]', d).map((a) => ({ name: a.textContent.trim() || a.href, url: a.getAttribute('href') })).filter((x) => !seen.has(x.url) && seen.add(x.url)); picks('이 파일에서 즐겨찾기를 찾지 못했습니다.'); });
+  const c = e.target.dataset.cal; if (c) run(async () => { S.set = await api('calendars', { op: 'edit', id: c, [e.target.name]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }); calendar(); });
+});
+
+/* ── 일정 ── */
+function range() {
+  const a = new Date(+S.month.slice(0, 4), +S.month.slice(5) - 1, 1), from = plus(a, -a.getDay());
+  return S.week ? [plus(day(S.day), -day(S.day).getDay()), 7] : [from, Math.ceil((a.getDay() + new Date(a.getFullYear(), a.getMonth() + 1, 0).getDate()) / 7) * 7];
+}
+async function calendar(force) {
+  const [a, n] = range(), now = day(today()), lo = a < now ? a : now, hi = new Date(Math.max(plus(a, n), plus(now, 61))); drawCal();
+  const key = S.calKey = Math.random();
+  try { const d = await api(`calendar?from=${iso(lo)}&to=${iso(hi)}${force ? '&force=1' : ''}`); if (key !== S.calKey) return; S.ev = d.events; S.mine = d.mine || []; S.calStatus = d.status; } catch (e) { say(e); }
+  drawCal();
+}
+const live = () => S.notes.filter((n) => !n.trash);
+const on = (e, d) => { const a = e.start.slice(0, 10), b = iso(new Date(new Date(e.end) - 1)); return d >= a && d <= (b < a ? a : b); };
+const dueNotes = (d) => live().filter((n) => n.due === d && !n.done), late = () => live().filter((n) => n.due && !n.done && n.due < today());
+const title = (n) => n.text.split('\n')[0].replace(/^(#+|- \[[ x]\])\s*/, '');
+const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+const tint = (e) => (S.set.kinds.find((k) => k.id === e.kind) || S.set.calendars.find((c) => c.id === e.cal) || {}).color || '#77777f';
+const evRow = (e, full) => { const t = e.allday ? '종일' : e.start.slice(11), k = S.set.kinds.find((x) => x.id === e.kind), sub = [full ? t : '', k ? k.name : '', e.place.split('\n')[0]].filter(Boolean).map(esc).join(' · '); return `<button class="ev" data-act="ev" data-u="${esc(e.uid)}" data-s="${e.start}"><time>${full ? md(e.start) : t}${!full && !e.allday && e.end !== e.start ? `<small>${e.end.slice(11)}</small>` : ''}</time><i style="background:${esc(tint(e))}"></i><div><b>${esc(e.title)}</b>${sub ? `<small>${sub}</small>` : ''}</div></button>`; };
+const kindPick = (v, auto) => `<div class="kinds" role="radiogroup" aria-label="종류">${[...(auto ? [{ id: '', name: '자동', color: '' }] : []), ...S.set.kinds, { id: '-', name: '없음', color: '' }].map((k) => `<label><input type="radio" name="kind" value="${esc(k.id)}"${k.id === v ? ' checked' : ''}><i style="background:${esc(k.color) || 'none'}"></i>${esc(k.name)}</label>`).join('')}</div>`;
+function eventDialog(e) {
+  const mine = e && S.mine.find((x) => 'my-' + x.id === e.uid);
+  if (e && !mine) return sheet('일정', `<h3 class="evt">${esc(e.title)}</h3><p>${md(e.start)}${e.allday ? ' 종일' : ` ${e.start.slice(11)} ~ ${e.end.slice(11)}`}${e.place ? '<br>' + esc(e.place) : ''}</p><h3>종류(색)</h3>${kindPick(e.kind || '', true)}<p>구글 캘린더에서 가져온 일정이라 제목과 시간은 구글에서 고칩니다. 종류는 이 프로그램에만 저장됩니다.</p>`, SAVE, async () => { await api('events', { op: 'kind', uid: e.uid, kind: ($('[name=kind]:checked', dlg) || {}).value || '' }); await calendar(); dlg.close(); });
+  const h = Math.min(22, new Date().getHours() + 1), x = mine || { title: '', date: S.day, until: S.day, start: '', end: '', place: '', repeat: '' };
+  sheet(mine ? '일정 고치기' : '일정 추가', `${field('제목', `<input name="title" value="${esc(x.title)}" maxlength="200" autofocus>`)}<div class="fs">${field('날짜', `<input name="date" type="date" value="${x.date}">`)}${field('끝나는 날', `<input name="until" type="date" value="${x.until || x.date}">`)}</div>
+<div class="fs"><label class="ck"><input type="checkbox" name="allday"${x.start ? '' : ' checked'}>종일</label>${field('시작', `<input name="start" type="time" value="${x.start || pad(h) + ':00'}"${x.start ? '' : ' disabled'}>`)}${field('끝', `<input name="end" type="time" value="${x.end || pad(h + 1) + ':00'}"${x.start ? '' : ' disabled'}>`)}${field('반복', `<select name="repeat">${[['', '안 함'], ['WEEKLY', '매주'], ['MONTHLY', '매월'], ['YEARLY', '매년']].map(([k, n]) => `<option value="${k}"${k === x.repeat ? ' selected' : ''}>${n}</option>`).join('')}</select>`)}</div><div class="f"><span>종류(색). 자동은 제목에 든 낱말로 정합니다</span>${kindPick(mine ? e.kind || '' : '', true)}</div>${field('장소·메모', `<input name="place" value="${esc(x.place)}" maxlength="200">`)}`,
+  (mine ? '<button type="button" class="b red" data-act="ev-drop">삭제</button>' : '') + SAVE, async () => {
+    const all = val('allday'), b = { op: mine ? 'edit' : 'add', id: x.id, title: val('title'), date: val('date'), until: val('until'), start: all ? '' : val('start'), end: all ? '' : val('end'), repeat: val('repeat'), place: val('place'), kind: ($('[name=kind]:checked', dlg) || {}).value || '' };
+    await api('events', b); S.day = b.date; S.month = b.date.slice(0, 7); S.list = 'day'; await calendar(); dlg.close();
+  }); dlg.dataset.id = x.id || '';
+}
+const noteRow = (n, full) => `<button class="ev note" data-act="note" data-id="${n.id}"><time>${full ? md(n.due) : n.time || '마감'}</time><i></i><div><b>${esc(title(n))}</b><small>메모 마감${full && n.time ? ' ' + n.time : ''}</small></div></button>`;
+function drawCal() {
+  const [a, n] = range(), m = +S.month.slice(5), t = today(); $('#cal-view').textContent = S.week ? '월간' : '주간';
+  $('#cal-title').textContent = `${S.month.slice(0, 4)}년 ${m}월`;
+  $('#cal-grid').innerHTML = [...DOW].map((d) => `<span class="w">${d}</span>`).join('') + Array.from({ length: n }, (_, k) => {
+    const d = plus(a, k), s = iso(d), dots = [...new Set(S.ev.filter((e) => on(e, s)).map(tint))].slice(0, 3); if (dueNotes(s).length) dots.push('var(--mut)');
+    return `<button data-act="day" data-d="${s}" aria-pressed="${s === S.day}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일${dots.length ? ', 일정 있음' : ''}" class="${d.getDay() ? '' : 'sun '}${d.getMonth() + 1 !== m && !S.week ? 'out ' : ''}${s === t ? 'now ' : ''}${s === S.day ? 'on' : ''}">${d.getDate()}<span class="dots">${dots.map((c) => `<i style="background:${esc(c)}"></i>`).join('')}</span></button>`;
+  }).join('');
+  const soon = S.ev.filter((e) => e.start.slice(0, 10) > t && e.start.slice(0, 10) <= iso(plus(day(t), 30))), L = late(), B = S.ev.filter((e) => e.birthday && e.start.slice(0, 10) >= t), d = day(S.day);
+  const soonNotes = live().filter((x) => x.due > t && !x.done && x.due <= iso(plus(day(t), 30)));
+  const V = { day: [`${DOW[d.getDay()]}요일`, S.ev.filter((e) => on(e, S.day)).map((e) => evRow(e)).concat(dueNotes(S.day).map((x) => noteRow(x)))], soon: ['30일 안의 일정', [...soon.map((e) => [e.start, evRow(e, 1)]), ...soonNotes.map((x) => [x.due, noteRow(x, 1)])].sort((x, y) => x[0] < y[0] ? -1 : 1).map((x) => x[1])], late: ['밀린 일', L.map((x) => noteRow(x, 1))], birth: ['다가오는 생일', B.map((e) => evRow(e, 1))] }[S.list];
+  $('#ag-num').textContent = S.list === 'day' ? d.getDate() : V[1].length; $('#ag-title').textContent = V[0]; $('#ag-sub').textContent = S.list === 'day' ? `${d.getFullYear()}년 ${d.getMonth() + 1}월 · ${V[1].length ? V[1].length + '건' : '일정 없음'}` : '날짜를 누르면 그날로 돌아갑니다';
+  const bad = S.calStatus.filter((x) => x.error).map((x) => `<p class="mini err">${esc((S.set.calendars.find((c) => c.id === x.id) || {}).name || '캘린더')}: ${esc(x.error)}</p>`).join('');
+  $('#ag').innerHTML = bad + (V[1].join('') || (S.set.calendars.length || S.mine.length || S.list === 'late' ? '<p class="empty">일정이 없습니다.</p>' : '<p class="empty">연결된 캘린더가 없습니다.</p><button class="b s" data-act="settings" data-to="cals">구글 캘린더 연결</button>'));
+  $('#agf').innerHTML = [['soon', '다가오는 ' + (soon.length + soonNotes.length)], ['late', '밀린 일 ' + L.length], ['birth', '생일 ' + B.length]].map(([k, x]) => `<button data-act="cal-list" data-k="${k}" class="${S.list === k ? 'on' : ''}" aria-pressed="${S.list === k}">${x}</button>`).join('');
+}
+
+/* ── 저장공간 ── */
+function fitDrives() {
+  const b = $('#sto'); const most = Math.max(1, Math.floor(b.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize) / 8)); for (const [t, c] of [[false, 1], [true, 1], ...[2, 3, 4].filter((c) => c <= most).flatMap((c) => [[false, c], [true, c]]), ...[2, 3, 4].filter((c) => c > most).map((c) => [true, c])]) { b.classList.toggle('tight', t); b.style.setProperty('--c', c); if (b.scrollHeight <= b.clientHeight + 1) return; }
+}
+const gb = (b) => b >= 1e12 ? (b / 2 ** 40).toFixed(1) + 'TB' : b < 2 ** 30 ? Math.round(b / 2 ** 20) + 'MB' : b < 1e11 ? (b / 2 ** 30).toFixed(1) + 'GB' : Math.round(b / 2 ** 30) + 'GB';
+const meter = (n, t, p, tip) => `<div title="${esc(tip || '')}"><div class="r"><b>${esc(n)}</b><small class="el">${t}</small></div><div class="bar2" role="img" aria-label="${esc(n)} ${p}% 사용"><i style="width:${p}%;background:${p >= 80 ? '#c46a2b' : '#4f729f'}"></i></div></div>`;
+function drawPC() {
+  const y = S.sys || {}; $('#res-sub').textContent = y.mine ? `${me()} ${gb(y.mine.mem)}` : ''; $('#res-sub').title = y.mine ? `이 프로그램이 쓰는 몫: 메모리 ${gb(y.mine.mem)}${y.mine.cpu == null ? '' : `, CPU ${y.mine.cpu}%`}` : ''; drawRes(y);
+  $('#sto').innerHTML = (S.drives || []).map((d) => { const p = Math.round(d.used / d.total * 100); return meter(d.name, `${gb(d.free)} 남음 · ${p}%`, p); }).join(''); fitDrives();
+}
+const HIST = { cpu: [], gpu: [], mem: [] };
+function gauge(k, n, color, p, sub, tip) {
+  const H = HIST[k], W = 40, X = (i) => (W - H.length + i) * 100 / (W - 1), line = H.map((v, i) => `${X(i).toFixed(1)},${(30 - v * .28).toFixed(1)}`).join(' ');
+  return `<div class="gg" title="${esc(tip || '')}" style="--c1:${color}"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">${H.length > 1 ? `<polygon points="${X(0).toFixed(1)},30 ${line} 100,30"/><polyline points="${line}"/>` : ''}</svg><div class="gt"><b>${n}</b>${sub}</div><strong>${p == null ? '–' : Math.round(p)}<small>%</small></strong></div>`;
+}
+const heat = (t) => t == null ? '' : `<span class="tp${t >= 85 ? ' hot' : t >= 70 ? ' warm' : ''}">${Math.round(t)}°C</span>`;
+function drawRes(y) {
+  const g = y.gpu, m = y.mem; if (!m) { $('#res').innerHTML = '<p class="empty">읽는 중입니다…</p>'; return; }
+  $('#res').innerHTML = gauge('cpu', 'CPU', '#2b62c9', y.cpu, y.cpu_temp == null ? '<button class="tp ask" data-act="cpu-temp" title="CPU 온도 연결" aria-label="CPU 온도 연결">온도+</button>' : heat(y.cpu_temp))
+    + gauge('gpu', 'GPU', '#2f8a5f', g && g.load, g ? heat(g.temp) || '<span class="tp">온도 없음</span>' : '<span class="tp">없음</span>', g ? g.name + (g.mem ? ` · 그래픽 메모리 ${gb(g.mem.used)} / ${gb(g.mem.total)}` : '') : '그래픽카드 정보를 읽지 못했습니다')
+    + gauge('mem', '메모리', '#7a58b8', m.used / m.total * 100, `<span class="tp">${Math.round(m.used / 2 ** 30)}GB</span>`, `전체 ${gb(m.total)}`);
+}
+function keep(y) { if (!y.mem) return; for (const [k, v] of [['cpu', y.cpu], ['gpu', y.gpu && y.gpu.load], ['mem', y.mem.used / y.mem.total * 100]]) if (v != null) { HIST[k].push(v); if (HIST[k].length > 40) HIST[k].shift(); } }
+async function storage() { try { S.drives = await api('storage'); drawPC(); } catch (e) { /* 다음 주기에 다시 읽는다 */ } }
+async function sys() { if (document.hidden || !shown('res')) return; try { S.sys = await api('system'); keep(S.sys); drawPC(); } catch (e) { /* 위와 같음 */ } }
+
+/* ── AI 사용량·구독 ── */
+const AIS = [['claude', 'Claude', '#b5532a', 'https://claude.ai/settings/usage'], ['chatgpt', 'ChatGPT', '#1f7a5c', 'https://chatgpt.com/settings/usage?tab=overview'], ['gemini', 'Gemini', '#2b62c9', 'https://gemini.google.com/usage']];
+/* 초기화까지 남은 시간: 3d 15h, 1h 30m, 12m */
+const until = (w) => { if (w.renewed) return ''; if (!w.reset) return w.text || ''; const m = Math.max(1, Math.round((w.reset - Date.now() / 1000) / 60)), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : m + 'm'; };
+function nextPay(s) {
+  const t = day(today()), at = (y, m) => new Date(y, m, Math.min(s.day, new Date(y, m + 1, 0).getDate()));
+  let d = s.cycle === 'year' ? at(t.getFullYear(), s.month - 1) : at(t.getFullYear(), t.getMonth()); if (d < t) d = s.cycle === 'year' ? at(t.getFullYear() + 1, s.month - 1) : at(t.getFullYear(), t.getMonth() + 1); return iso(d);
+}
+let claudeInfo = {};
+const won = (n) => Math.round(n).toLocaleString('ko-KR') + '원';
+async function loadUsage() { try { S.usage = await api('usage'); } catch (e) { return; } drawAI(); }
+function drawAI() {
+  $('#ai-tabs').innerHTML = ['AI 사용량', '구독·결제'].map((n, i) => `<button class="tb${i === S.aiTab ? ' on' : ''}" data-act="ai-tab" data-i="${i}" aria-pressed="${i === S.aiTab}">${n}</button>`).join('');
+  const rank = { 주간: 0, '5시간': 1 }, use = () => `<div class="ais">${AIS.map(([k, n, c]) => {
+    const u = S.usage[k], W = u ? [...u.windows].sort((a, b) => (rank[a.label] ?? 2) - (rank[b.label] ?? 2)) : [], old = u && Date.now() / 1000 - u.at > (k === 'gemini' ? 2400 : 600);
+    return `<button data-act="ai" data-k="${k}" title="${u ? `남은 양과 초기화까지 남은 시간\n${esc(u.source)} · ${ago(u.at)}` : '아직 값이 없습니다. 누르면 이유와 입력 방법이 나옵니다'}"><span class="an"><b>${n}</b>${old ? `<small>${ago(u.at)}</small>` : ''}</span><span class="aw">${W.map((w) => { const p = Math.round(100 - w.pct); return `<span class="ar${p <= 15 ? ' low' : ''}"><em>${esc(w.label)}</em><i><u style="width:${p}%;background:${c}"></u></i><strong>${p}%</strong><small class="el">${esc(until(w))}</small></span>`; }).join('') || `<small>${{ claude: '값 없음 · 눌러서 확인', chatgpt: 'Codex 기록 없음', gemini: '읽는 중' }[k]}</small>`}</span></button>`; }).join('')}</div>`;
+  const L = S.subs.map((s) => ({ ...s, next: nextPay(s) })).sort((a, b) => b.on - a.on || (a.next < b.next ? -1 : 1)), m = L.filter((s) => s.on).reduce((a, s) => a + (s.cycle === 'year' ? s.price / 12 : s.price), 0);
+  const split = open2('#ai-page', 34, 25), sum = L.length ? `월 ${won(m)} · 연 ${won(m * 12)}` : ''; $('#ai-sub').textContent = split || S.aiTab ? sum : '';
+  const pay = `<div>${L.map((s) => { const d = diff(s.next); return `<button class="line" data-act="sub" data-id="${s.id}"><span class="el">${esc(s.name)}${s.account ? ` <small>${esc(s.account)}</small>` : ''}</span><small>${s.cycle === 'year' ? '연 ' : ''}${won(s.price)}</small>${s.on ? `<span class="dd${d <= 3 ? ' hot' : ''}" title="${s.next}">${d ? 'D-' + d : '오늘'}</span>` : '<span class="dd">해지</span>'}</button>`; }).join('') || '<p class="empty">등록된 구독이 없습니다.</p>'}</div><button class="b s" style="flex:none" data-act="sub-add">구독 추가</button>`;
+  $('#ai-page').innerHTML = split ? both([['AI 사용량', use()], ['구독·결제', pay]]) : S.aiTab ? pay : use();
+}
+async function aiDialog(k) {
+  const [, n, , url] = AIS.find((a) => a[0] === k); if (k === 'claude') claudeInfo = await api('claude').catch(() => ({}));
+  const seen = (t) => t ? ago(t) + '에 받음' : '아직 없음';
+  const auto = k === 'claude' ? `<div class="diag"><div><b>터미널 Claude Code</b><span>${claudeInfo.linked ? '연결됨' : '연결 안 됨'} · 값 ${seen(claudeInfo.terminal)}</span></div><div><b>handoff-band</b><span>${claudeInfo.band ? seen(claudeInfo.band) : claudeInfo.band_file ? '파일은 있지만 읽을 값이 없음' : '넘겨준 값이 없음'}</span></div></div>` + (claudeInfo.linked ? '<p>Claude는 터미널에서 답변을 받을 때만 사용량을 알려 줍니다. 데스크톱 앱에서는 handoff-band가 답을 받을 때마다 값을 넘겨줍니다. 값이 없으면 아래에 붙여넣어 주세요.</p>' : claudeInfo.installed ? '<div class="fs"><p class="f">터미널의 Claude Code와 연결하면 쓸 때마다 자동으로 바뀝니다. 상태줄 설정에 기록 기능을 덧붙이며, 쓰던 상태줄은 그대로 나옵니다.</p><button type="button" class="b dark" data-act="claude-link" data-on="1">Claude Code 연결</button></div>' : '') : k === 'chatgpt' ? '<p>이 PC에서 Codex를 쓰면 그 기록에서 한도를 자동으로 읽습니다.</p>' : '<p>agy가 설치되어 있으면 30분마다 자동으로 읽습니다.</p>';
+  sheet(n + ' 사용량', `${auto}<div class="fs"><p class="f">사용량 페이지를 열어 Ctrl+A, Ctrl+C로 복사한 뒤 아래에 붙여넣어도 됩니다.</p><button type="button" class="b" data-act="site" data-u="${url}">사용량 페이지 열기</button></div><textarea name="paste" style="min-height:6rem" autofocus placeholder="여기에 붙여넣기" aria-label="사용량 화면 붙여넣기"></textarea><p id="pmsg"></p>
+<div class="fs">${field('5시간 사용 %', '<input name="sp" type="number" min="0" max="100" step="any">')}${field('초기화', '<input name="sr" placeholder="오후 4:35, 3시간 후">')}</div><div class="fs">${field('주간 사용 %', '<input name="wp" type="number" min="0" max="100" step="any">')}${field('초기화', '<input name="wr" placeholder="1월 6일 오후 8:35">')}</div>`, SAVE,
+    async () => { S.usage = await api('usage', { ai: k, short: { pct: val('sp'), reset: val('sr') }, week: { pct: val('wp'), reset: val('wr') } }); drawAI(); dlg.close(); });
+}
+let pasteT;
+function parsePaste(text) { clearTimeout(pasteT); pasteT = setTimeout(() => run(async () => { if (!text.trim()) return; const d = await api('usage/parse', { text }); if (!$('#pmsg')) return; for (const [k, a, b] of [['short', 'sp', 'sr'], ['week', 'wp', 'wr']]) { $(`[name=${a}]`, dlg).value = d[k] ? d[k].pct : ''; $(`[name=${b}]`, dlg).value = d[k] ? d[k].reset : ''; } $('#pmsg').textContent = d.short || d.week ? '찾은 값을 채웠습니다. 맞는지 확인하고 저장하세요.' : '사용량을 찾지 못했습니다. 아래에 직접 적어 주세요.'; }), 250); }
+function subDialog(s) {
+  s = s || { name: '', price: '', cycle: 'month', day: new Date().getDate(), month: new Date().getMonth() + 1, account: '', on: true };
+  sheet(s.id ? '구독 고치기' : '구독 추가', `<div class="fs">${field('이름', `<input name="name" value="${esc(s.name)}" autofocus>`)}${field('금액(원)', `<input name="price" type="number" min="0" step="any" value="${s.price}">`)}</div><div class="fs">${field('주기', `<select name="cycle"><option value="month">매월</option><option value="year"${s.cycle === 'year' ? ' selected' : ''}>매년</option></select>`)}${field('결제 월(매년일 때)', `<input name="month" type="number" min="1" max="12" value="${s.month}">`)}${field('결제일', `<input name="day" type="number" min="1" max="31" value="${s.day}">`)}</div>${field('결제 계정·메모', `<input name="account" value="${esc(s.account)}">`)}<label class="ck"><input type="checkbox" name="on"${s.on ? ' checked' : ''}>지금 이용 중</label>`,
+    (s.id ? '<button type="button" class="b red" data-act="sub-drop">삭제</button>' : '') + SAVE, async () => { S.subs = (await api('subs', { op: s.id ? 'edit' : 'add', id: s.id, name: val('name'), price: val('price'), cycle: val('cycle'), month: val('month'), day: val('day'), account: val('account'), on: val('on') })).subs; drawAI(); dlg.close(); }); dlg.dataset.id = s.id || '';
+}
+
+/* ── 메모 ── */
+function quick(raw) {
+  const o = { tags: [], pin: false, due: '', time: '' }, t = day(today());
+  let s = raw.replace(/(^|\s)#([^\s#]+)/g, (_, a, b) => { o.tags.push(b); return a; });
+  s = s.replace(/(^|\s)@(오늘|내일|모레|[일월화수목금토]요일|(\d{1,2})[\/월.]\s?(\d{1,2})일?)(?:\s+([01]?\d|2[0-3]):([0-5]\d))?(?=\s|$)/, (all, a, w, m, d, h, mi) => {
+    let x; if (m) { x = new Date(t.getFullYear(), m - 1, +d); if (x.getMonth() !== m - 1) return all; if (x < t) x = new Date(t.getFullYear() + 1, m - 1, +d); } else if (w.endsWith('요일')) x = plus(t, (DOW.indexOf(w[0]) - t.getDay() + 7) % 7); else x = plus(t, ['오늘', '내일', '모레'].indexOf(w));
+    o.due = iso(x); if (h) o.time = pad(h) + ':' + mi; return a;
+  });
+  s = s.replace(/(^|\s)!(?:고정)?(?=\s|$)/, (_, a) => { o.pin = true; return a; });
+  o.text = s.replace(/\s+/g, ' ').trim(); return o;
+}
+function memos() {
+  const A = live(), trash = S.notes.filter((n) => n.trash), tags = [...new Set(A.flatMap((n) => n.tags))]; if (S.tag !== '전체' && S.tag !== '휴지통' && !tags.includes(S.tag)) S.tag = '전체'; if (S.tag === '휴지통' && !trash.length) S.tag = '전체';
+  $('#memo-sub').textContent = `완료 ${A.filter((n) => n.done).length} / 전체 ${A.length}`;
+  $('#memo-tags').innerHTML = ['전체', ...tags].map((t) => `<button data-act="tag" data-t="${esc(t)}" class="${t === S.tag ? 'on' : ''}" aria-pressed="${t === S.tag}">${esc(t)}</button>`).join('') + (trash.length ? `<button data-act="tag" data-t="휴지통" class="${S.tag === '휴지통' ? 'on' : ''}">휴지통 ${trash.length}</button>` : '');
+  const bin = S.tag === '휴지통', L = (bin ? trash : A.filter((n) => S.tag === '전체' || n.tags.includes(S.tag))).slice().sort((a, b) => a.done - b.done || b.pin - a.pin || (a.due || '9') .localeCompare(b.due || '9') || b.made - a.made);
+  if (!L.some((n) => n.id === S.note)) { if (S.note) { const was = S.notes.find((n) => n.id === S.note); if (!was || !!was.trash !== bin) S.note = null; } if (!S.note && !S.draft && L.length) S.note = L[0].id; }
+  $('#memos').innerHTML = L.map((n) => { const m = new Date(n.made * 1000), when = (m.getFullYear() === new Date().getFullYear() ? '' : String(m.getFullYear()).slice(2) + '.') + (m.getMonth() + 1) + '.' + m.getDate(); return `<button class="nt${n.id === S.note ? ' on' : ''}${n.done ? ' done' : ''}" data-act="note-pick" data-id="${n.id}" aria-current="${n.id === S.note}" title="${esc(title(n))}"><span class="el t">${esc(title(n))}</span><small>${when}</small></button>`; }).join('') || '<p class="empty">메모가 없습니다.</p>';
+  if (bin) $('#memos').insertAdjacentHTML('beforeend', '<button class="b s red" style="flex:none;margin-top:.4rem" data-act="note-empty">휴지통 비우기</button>');
+  viewNote();
+}
+/* 오른쪽 칸: 고른 메모를 바로 고치면 저절로 저장된다 */
+let saveT, pend = null;
+const V = (n) => $(`#mview [name=${n}]`);
+function viewNote(force) {
+  const box = $('#mview'), n = S.notes.find((x) => x.id === S.note), key = S.draft ? 'new' : n ? n.id + (n.trash ? 't' : '') : '';
+  if (!force && box.dataset.key === key && key) { if (n && !pend) { if (!box.contains(document.activeElement)) fillNote(n); } return; }
+  box.dataset.key = key;
+  if (!key) { box.innerHTML = '<div class="mnone">왼쪽에서 메모를 고르거나<br>새 메모를 적어 보세요.</div>'; return; }
+  if (n && n.trash && !S.draft) { box.innerHTML = `<div class="tt" style="font-weight:700">${esc(title(n))}</div><textarea readonly aria-label="메모 내용">${esc(n.text.split('\n').slice(1).join('\n'))}</textarea><div class="ms"><button class="b s" data-act="note-back" data-id="${n.id}">되살리기</button><button class="b s red" data-act="note-erase" data-id="${n.id}">완전히 삭제</button></div>`; return; }
+  box.innerHTML = `<input class="tt" name="title" aria-label="메모 제목" placeholder="제목" autocomplete="off"><div id="vchecks"></div><textarea name="body" aria-label="메모 내용" placeholder="내용을 적으세요. 저절로 저장됩니다."></textarea><div class="ms"><input class="tg" name="tags" aria-label="태그" placeholder="#태그"><input name="due" type="date" aria-label="마감일"><input name="time" type="time" aria-label="알림 시각"><label class="ck"><input type="checkbox" name="pin">고정</label><label class="ck"><input type="checkbox" name="done">완료</label><button class="b s" data-act="view-check">체크 항목</button><button class="b s red" data-act="view-trash">삭제</button><small id="vstate" role="status"></small></div>`;
+  fillNote(n || { text: '', tags: [], due: '', time: '', pin: false });
+}
+function fillNote(n) { const L = n.text.split('\n'); V('title').value = L[0]; V('body').value = L.slice(1).join('\n'); V('tags').value = n.tags.map((t) => '#' + t).join(' '); V('due').value = n.due; V('time').value = n.time; V('pin').checked = n.pin; V('done').checked = !!n.done; V('done').closest('label').hidden = !n.id; viewChecks(); $('#vstate').textContent = n.edited ? ago(n.edited) + ' 수정' : ''; }
+function viewChecks() { $('#vchecks').innerHTML = V('body').value.split('\n').map((l, i) => { const m = l.match(/^- \[([ x])\]\s*(.*)/); return m ? `<label class="ck${m[1] === 'x' ? ' did' : ''}"><input type="checkbox" data-vline="${i}"${m[1] === 'x' ? ' checked' : ''}><span class="el">${esc(m[2]) || '(빈 항목)'}</span></label>` : ''; }).join(''); }
+function touchNote() {
+  pend = { op: S.draft ? 'add' : 'edit', id: S.note, text: V('title').value + (V('body').value ? '\n' + V('body').value : ''), tags: V('tags').value.split(/\s+/), due: V('due').value, time: V('time').value, pin: V('pin').checked };
+  $('#vstate').textContent = '저장 중…'; clearTimeout(saveT); saveT = setTimeout(() => run(flushNote), 600);
+}
+let saving = Promise.resolve();
+function flushNote() {
+  clearTimeout(saveT); return saving = saving.catch(() => {}).then(async () => {
+    const b = pend; if (!b) return; pend = null; if (!b.text.trim()) { if ($('#vstate')) $('#vstate').textContent = ''; return; }
+    if (b.op === 'add' && !S.draft) { b.op = 'edit'; b.id = S.note; }
+    try {
+      S.notes = (await api('notes', b)).notes; if (b.op === 'add') { S.note = S.notes[0].id; S.draft = false; $('#mview').dataset.key = S.note; }
+      memos(); drawCal(); if (b.time) askNotify(); if (!pend && $('#vstate')) $('#vstate').textContent = '저장됨';
+    } catch (e) { pend = pend || b; if ($('#vstate')) $('#vstate').textContent = '저장하지 못했습니다. 잠시 뒤 다시 저장합니다'; clearTimeout(saveT); saveT = setTimeout(() => run(flushNote), 5000); throw e; }
+  });
+}
+async function pickNote(id) { await flushNote(); S.draft = false; S.note = id; viewNote(true); memos(); }
+async function note(b) { await flushNote(); S.notes = (await api('notes', b)).notes; memos(); drawCal(); }
+function checks() { const t = $('[name=text]', dlg); $('#checks').innerHTML = t.value.split('\n').map((l, i) => { const m = l.match(/^- \[([ x])\]\s*(.*)/); return m ? `<label class="ck"><input type="checkbox" data-line="${i}"${m[1] === 'x' ? ' checked' : ''}><span class="el">${esc(m[2])}</span></label>` : ''; }).join(''); }
+function noteDialog(n, seed) {
+  n = n || { text: seed || '', tags: [], due: '', time: '', pin: false };
+  sheet(n.id ? '메모' : '새 메모', `<textarea name="text" autofocus aria-label="메모 내용" placeholder="첫 줄이 제목이 됩니다">${esc(n.text)}</textarea><div id="checks"></div><div class="fs">${field('태그(띄어쓰기로 구분)', `<input name="tags" value="${esc(n.tags.join(' '))}" list="taglist">`)}${field('마감일', `<input name="due" type="date" value="${n.due}">`)}${field('알림 시각', `<input name="time" type="time" value="${n.time}">`)}</div><div class="fs"><label class="ck"><input type="checkbox" name="pin"${n.pin ? ' checked' : ''}>맨 위에 고정</label><button type="button" class="b" data-act="note-check">체크 항목 넣기</button></div>`,
+    (n.id ? '<button type="button" class="b red" data-act="note-trash">휴지통으로</button>' : '') + SAVE, async () => { const b = { op: n.id ? 'edit' : 'add', id: n.id, text: val('text'), tags: val('tags').split(/\s+/), due: val('due'), time: val('time'), pin: val('pin') }; await note(b); if (b.time) askNotify(); dirty = null; dlg.close(); });
+  dlg.dataset.id = n.id || ''; const was = n.text; dirty = () => $('[name=text]', dlg) && $('[name=text]', dlg).value !== was; checks();
+}
+const askNotify = () => { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); };
+function remind() {
+  const now = new Date(), hm = pad(now.getHours()) + ':' + pad(now.getMinutes()); let done = {}; try { done = JSON.parse(localStorage.hdDone || '{}'); } catch (e) { /* 저장소를 못 써도 알림은 띄운다 */ }
+  for (const n of live()) { const k = n.id + n.due + n.time; if (n.due === today() && n.time && !n.done && n.time <= hm && !done[k]) { done[k] = 1; toast('알림: ' + title(n)); if (window.Notification && Notification.permission === 'granted') new Notification(me(), { body: title(n), tag: k }); } }
+  try { localStorage.hdDone = JSON.stringify(Object.fromEntries(Object.entries(done).slice(-200))); } catch (e) { /* 위와 같음 */ }
+}
+function exportNotes() {
+  const t = live().map((n) => `## ${title(n)}\n\n${[n.done ? '완료' : '', n.due && '마감 ' + n.due + ' ' + n.time, n.tags.map((x) => '#' + x).join(' ')].filter(Boolean).join(' · ')}\n\n${n.text.split('\n').slice(1).join('\n')}`).join('\n\n---\n\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff# 메모\n\n' + t], { type: 'text/markdown' })); a.download = `HomeDesk 메모 ${today()}.md`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/* ── Threads: 독립 창에서는 창 안의 세로 칸을, 브라우저에서는 옆 창을 쓴다 ── */
+const PANES = [['threads', 'Threads', 'https://www.threads.com/'], ['gemini', 'Gemini', 'https://gemini.google.com/app'], ['claude', 'Claude', 'https://claude.ai/new'], ['chatgpt', 'ChatGPT', 'https://chatgpt.com/']], BOTS = PANES.slice(1), VIDS = [['youtube', 'YouTube', 'https://www.youtube.com/'], ['netflix', 'Netflix', 'https://www.netflix.com/browse']];
+const HOST = window.chrome && window.chrome.webview;
+const tell = (m) => { if (HOST) HOST.postMessage(m); };
+const pn = () => { const t = S.set.threads; return { ...t, side: t.side || 'right', width: t.width || 460, bot: t.bot || 'gemini', open: Array.isArray(t.open) ? t.open : t.open === false ? [] : ['threads', 'gemini'], shares: { threads: 55, gemini: 50, ...t.shares } }; };
+function pane(k, url) { const t = pn(), m = { op: 'threads', side: t.side, width: t.width, open: t.open, shares: t.shares, every: t.every ?? 600 }; if (url) { m.pane = k; m.url = url; } tell(m); }
+if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), open: t.open, width: t.width, shares: t.shares }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
+/* 아래 막대: 전체 화면이라 Windows 작업 표시줄이 가려질 때만 나온다 */
+/* 막대를 Windows 작업 표시줄이 있던 높이에 맞춘다. 그러면 다른 프로그램을 최대화해도 막대가 그대로 보인다 */
+const strip = () => { const h = screen.height - screen.availHeight; document.documentElement.style.setProperty('--strip', h >= 40 && h <= 110 ? `${h - 10}px` : '2.7rem'); };
+addEventListener('resize', strip);
+function setFull(on) { S.full = on; strip(); $('#tray').hidden = !on; $('#fullbtn').classList.toggle('dark', on); $('#fullbtn').textContent = on ? '전체 화면 끝내기' : '전체 화면'; if (S.set.full !== on) { S.set.full = on; api('settings', { full: on }).catch(say); } placeVideo(); }
+function wins() {
+  $('#wins').innerHTML = S.wins.map((w) => `<span class="w1" title="${esc(w.title)}"><button data-act="win" data-id="${esc(w.id)}">${w.icon ? `<img src="${esc(w.icon)}" alt="">` : `<i style="background:${hue(w.exe || w.title)}">${esc([...(w.exe || w.title)][0].toUpperCase())}</i>`}<span class="el">${esc(w.title)}</span></button><button class="x" data-act="win" data-end="1" data-id="${esc(w.id)}" aria-label="${esc(w.title)} 닫기">×</button></span>`).join('') || '<small class="mini">켜진 프로그램이 없습니다</small>';
+}
+const net = () => { $('#tk-net').classList.toggle('bad', !navigator.onLine); $('#tk-net span').textContent = navigator.onLine ? '인터넷' : '연결 끊김'; };
+addEventListener('online', net); addEventListener('offline', net);
+
+/* 영상 카드: 사이트는 카드 안에 직접 넣을 수 없어, 독립 창이 카드 자리에 맞춰 화면을 얹는다 */
+let vlast = '';
+function placeVideo() {
+  if (!HOST || !S.set) return; const k = S.set.off.includes('vid') ? '' : S.set.video, b = $('#vid').getBoundingClientRect();
+  const over = $$('.pop').some((p) => { if (p.hidden) return false; const q = p.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
+  const m = { op: 'video', site: k || '', show: !!b.width && !dlg.open && !S.lay && !over, x: Math.round(b.left * devicePixelRatio), y: Math.round(b.top * devicePixelRatio), w: Math.round(b.width * devicePixelRatio), h: Math.round(b.height * devicePixelRatio) }, t = JSON.stringify(m);
+  if (t !== vlast) { vlast = t; tell(m); }
+}
+function video() {
+  const k = HOST ? S.set.video : ''; $('#vid-back').hidden = !k;
+  $('#vid-tabs').innerHTML = VIDS.map(([a, n]) => `<button data-act="vid" data-k="${a}" class="${a === k ? 'on' : ''}" aria-pressed="${a === k}">${n}</button>`).join('') + (k ? '<button data-act="vid" data-k="">끄기</button>' : '');
+  $('#vid').innerHTML = k ? '<p>여는 중입니다…</p>' : `<div class="vpick">${VIDS.map(([a, n]) => `<button data-act="vid" data-k="${a}" class="${a}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>${n}</button>`).join('')}</div>`; placeVideo();
+}
+async function showPane(k) { const t = pn(); if (!HOST) return popup(PANES.find((p) => p[0] === k)[2], k); await saveThreads({ ...t, open: t.open.includes(k) ? t.open.filter((x) => x !== k) : [...t.open, k] }); pane(); }
+/* 세로 칸의 AI는 하나만 쓴다. 바꾸면 켜져 있던 자리를 그대로 잇는다 */
+async function setBot(k, show) {
+  const t = pn(), on = t.open.some((x) => x !== 'threads'); await saveThreads({ ...t, bot: k, open: [...t.open.filter((x) => x === 'threads'), ...(show || on ? [k] : [])] });
+  if (HOST) pane(); else if (show) popup(PANES.find((p) => p[0] === k)[2], k);
+}
+function threads() {
+  const p = pn(), side = p.side, shown = HOST ? p.open : []; $('#panes').innerHTML = PANES.filter(([k]) => k === 'threads' || k === p.bot).map(([k, n]) => `<button data-act="pane" data-k="${k}" class="${shown.includes(k) ? 'on' : ''}" aria-pressed="${shown.includes(k)}" title="${shown.includes(k) ? n + ' 닫기' : n + ' 옆에 열기'}">${n}</button>`).join('') + '<button data-act="bots" id="botbtn" aria-expanded="false" aria-label="AI 고르기" title="Gemini, Claude, ChatGPT 중에서 고르기">▾</button>'; $('#bots').innerHTML = BOTS.map(([k, n]) => `<button data-act="bot" data-k="${k}" class="${k === p.bot ? 'on' : ''}" aria-pressed="${k === p.bot}">${n}${k === p.bot ? '<small>선택됨</small>' : ''}</button>`).join(''); $('#th-side').innerHTML = [['left', '왼쪽'], ['right', '오른쪽']].map(([k, n]) => `<button data-act="th-side" data-k="${k}" class="${k === side ? 'on' : ''}" aria-pressed="${k === side}">${n}</button>`).join('');
+  const t = S.set.threads, row = (L, k) => L.map((w, i) => `<span><button class="el" data-act="th-go" data-k="${k}" data-i="${i}">${k === 'accounts' ? '@' : ''}${esc(w)}</button><button data-act="th-drop" data-k="${k}" data-i="${i}" aria-label="${esc(w)} 빼기">×</button></span>`).join('') || '<small class="mini">없음</small>';
+  if (HOST) $('#th-open').textContent = shown.includes('threads') ? '닫기' : '열기';
+  $('#th').innerHTML = `<div class="thg"><div><h3>키워드로 찾기</h3><div class="kw">${row(t.keywords, 'keywords')}</div></div><div><h3>자주 보는 계정</h3><div class="kw">${row(t.accounts, 'accounts')}</div></div></div><form id="th-form" class="row"><input id="th-in" aria-label="키워드 또는 계정 추가" placeholder="키워드 또는 @계정 추가"><button class="b s">추가</button></form><p class="mini" style="margin-top:.5rem">${HOST ? '키워드나 계정을 누르면 세로 칸에서 열립니다. 경계선을 끌면 폭과 높이가 바뀝니다.' : 'Threads 창이 고른 쪽에 붙고 이 프로그램은 남은 폭에 맞춰집니다. Threads를 닫으면 다시 넓어집니다.'}</p>`;
+}
+async function popup(u, k = 'threads') { if (HOST) { const t = pn(); if (!t.open.includes(k)) await saveThreads({ ...t, open: [...t.open, k] }); return pane(k, u); } const h = screen.availHeight, w = window.open(u, 'hd_threads', `popup,width=480,height=${h},left=${(screen.availLeft || 0) + (S.set.threads.side === 'left' ? 0 : screen.availWidth - 480)},top=0`); if (w) { S.th = k; run(() => api('dock', { side: pn().side, pane: k })); } if (!w) toast('팝업이 차단되었습니다. 주소창 오른쪽에서 허용해 주세요'); else w.focus(); }
+const saveThreads = async (t) => { S.set = await api('settings', { threads: t }); threads(); };
+
+/* ── 이름 ── */
+const named = () => { $('#me').textContent = document.title = me(); tell({ op: 'name', text: me() }); };
+const rename = () => sheet('이름 바꾸기', field('화면 왼쪽 위와 창 제목에 나올 이름', `<input name="name" value="${esc(me())}" maxlength="30" autofocus>`) + '<p>바탕화면 바로가기의 이름은 그대로입니다. 바로가기는 F2로 바꿔도 잘 열립니다.</p>', SAVE, async () => { S.set = await api('settings', { name: val('name') }); named(); drawPC(); dlg.close(); });
+
+/* ── 설정 ── */
+const DEPTH = [['flat', '없음'], ['soft', '은은하게'], ['float', '떠 있는 느낌'], ['slab', '두께가 있는 판'], ['puffy', '도톰한 양각']];
+const depth = () => { document.documentElement.dataset.depth = S.set.depth; };
+const chips = (act, L, v) => `<div class="chips">${L.map(([k, n]) => `<button type="button" data-act="${act}" data-k="${k}" class="${k === v ? 'on' : ''}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>`;
+const pick = (act, v) => $$(`[data-act=${act}]`, dlg).forEach((b) => { const o = b.dataset.k === String(v); b.classList.toggle('on', o); b.setAttribute('aria-pressed', o); });
+const PARTS = [['look', '화면'], ['cal', '일정'], ['side', '옆 화면'], ['ai', 'AI'], ['etc', '일반']], PART_OF = { cals: 'cal', kinds: 'cal' };
+/* 설정: 왼쪽에서 항목을 고르면 오른쪽에 그 내용만 나온다 */
+async function settings(to) {
+  claudeInfo = await api('claude').catch(() => ({})); const s = S.set, boot = await api('autostart').catch(() => ({})); S.part = PART_OF[to] || to || S.part || 'look';
+  const line = (name, help, control) => `<div class="sl"><div><b>${name}</b>${help ? `<small>${help}</small>` : ''}</div>${control}</div>`;
+  const B = {
+    look: line('글자·아이콘 크기', '카드마다 다시 크기에 맞춰집니다', chips('scale', [[.9, '아주 작게'], [1, '작게'], [1.12, '보통'], [1.25, '크게']], s.scale))
+      + `<div class="sl col"><div><b>카드 입체감</b><small>고르면 바로 바뀝니다</small></div><div class="depths">${DEPTH.map(([k, n]) => `<button type="button" data-act="depth" data-k="${k}" class="${k === s.depth ? 'on' : ''}" aria-pressed="${k === s.depth}"><span data-depth="${k}"><i></i></span>${n}</button>`).join('')}</div></div>`
+      + line('밝기', '', chips('theme', [['light', '라이트'], ['dark', '다크']], s.theme)) + line('배경 그림', '기본 그림이나 내 사진을 고르고 투명도를 맞춥니다', '<button type="button" class="b" data-act="bg-open">배경 고르기</button>'),
+    cal: `<h3 id="kinds">일정 종류와 색</h3><p>제목에 낱말이 들어 있으면 그 색이 됩니다. 일정을 눌러 직접 고를 수도 있습니다.</p>${s.kinds.map((k, i) => `<div class="krow" data-id="${esc(k.id)}"><input type="color" name="kcolor" value="${esc(k.color)}" aria-label="색"><input name="kname" value="${esc(k.name)}" aria-label="종류 이름" maxlength="20"><input name="kwords" value="${esc(k.words.join(', '))}" aria-label="낱말" placeholder="낱말: 회의, 미팅"><button type="button" class="b red" data-act="kind-drop" data-i="${i}">삭제</button></div>`).join('')}<div><button type="button" class="b" data-act="kind-add">종류 추가</button></div>
+<h3 id="cals">구글 캘린더</h3>${s.calendars.map((c) => `<div class="crow"><input type="color" name="color" data-cal="${c.id}" value="${esc(c.color)}" aria-label="색"><input name="name" data-cal="${c.id}" value="${esc(c.name)}" aria-label="이름"><label class="ck"><input type="checkbox" name="on" data-cal="${c.id}"${c.on ? ' checked' : ''}>표시</label><button type="button" class="b red" data-act="cal-drop" data-id="${c.id}">연결 끊기</button></div>${(S.calStatus.find((x) => x.id === c.id) || {}).error ? `<p class="err">${esc(S.calStatus.find((x) => x.id === c.id).error)}</p>` : ''}`).join('')}
+<details${s.calendars.length ? '' : ' open'}><summary>캘린더 연결하기</summary><p>PC 브라우저에서 구글 캘린더 → 설정 → 왼쪽의 내 캘린더 이름 → <b>캘린더 통합</b> → <b>iCal 형식의 비공개 주소</b>를 복사해 붙여넣으세요. 비밀번호처럼 다루며, 이 PC에만 암호화해 저장합니다.</p><div class="fs"><input type="color" name="ccolor" value="#1f4fc4" aria-label="색">${field('이름', '<input name="cname" placeholder="예: 업무">')}<label class="f" style="flex:2"><span>비공개 주소</span><input name="curl" type="password" autocomplete="off" placeholder="https://calendar.google.com/…/basic.ics"></label><button type="button" class="b dark" data-act="cal-save">연결</button></div></details>`,
+    side: line('함께 쓸 AI', '위쪽 단추 옆의 ▾에서도 바꿉니다', chips('th-bot', BOTS, pn().bot)) + line('붙이는 쪽', 'Threads와 AI는 위쪽 단추로 켜고 끕니다', chips('th-side', [['left', '왼쪽'], ['right', '오른쪽']], pn().side)) + line('Threads 새로 고침', '글을 읽거나 쓰는 중이면 건너뜁니다', `<select name="every" aria-label="Threads 새로 고침">${[[10, '10초마다'], [30, '30초마다'], [60, '1분마다'], [300, '5분마다'], [600, '10분마다'], [0, '안 함']].map(([k, n]) => `<option value="${k}"${k === (pn().every ?? 600) ? ' selected' : ''}>${n}</option>`).join('')}</select>`),
+    ai: line('Claude', claudeInfo.band ? 'handoff-band에서 ' + ago(claudeInfo.band) + '에 받음' : 'handoff-band가 값을 넘기면 자동으로 나옵니다', '<button type="button" class="b" data-act="ai" data-k="claude">직접 입력</button>')
+      + (claudeInfo.linked ? line('터미널 Claude Code', '연결되어 있습니다', '<button type="button" class="b" data-act="claude-link">연결 끊기</button>') : claudeInfo.installed ? line('터미널 Claude Code', '상태줄에 기록 기능을 덧붙입니다. 쓰던 상태줄은 그대로 나옵니다', '<button type="button" class="b" data-act="claude-link" data-on="1">연결</button>') : '')
+      + line('ChatGPT', '이 PC에서 Codex를 쓰면 자동으로 읽습니다', '<button type="button" class="b" data-act="ai" data-k="chatgpt">직접 입력</button>') + line('Gemini', 'agy가 있으면 30분마다 읽습니다', '<button type="button" class="b" data-act="ai" data-k="gemini">직접 입력</button>'),
+    etc: line('이름', esc(me()), '<button type="button" class="b" data-act="rename">바꾸기</button>') + line('PC를 켤 때 자동으로 열기', 'Windows에 로그인하면 바로 열립니다', `<label class="ck"><input type="checkbox" name="autostart" aria-label="자동으로 열기"${boot.on ? ' checked' : ''}>켜기</label>`)
+      + line('날씨 지역', s.cities.map((c) => esc(c.name)).join(', '), '<button type="button" class="b" data-act="city-open">지역 고르기</button>') + line('메모 내보내기', '메모 전체를 마크다운 파일로 저장합니다', '<button type="button" class="b" data-act="notes-out">내보내기</button>') + `<p>버전 ${esc(S.version)} · 모든 내용은 이 PC의 data 폴더에 저장되고, 하루 한 번 백업해 14일분을 남깁니다.</p>`,
+  };
+  sheet('설정', `<div class="sets"><nav>${PARTS.map(([k, n]) => `<button type="button" data-act="part" data-k="${k}" class="${k === S.part ? 'on' : ''}" aria-pressed="${k === S.part}">${n}</button>`).join('')}</nav><div class="parts">${PARTS.map(([k]) => `<section data-part="${k}"${k === S.part ? '' : ' hidden'}>${B[k]}</section>`).join('')}</div></div>`, '', null, true);
+  if (to && $('#' + to)) $('#' + to).scrollIntoView();
+}
+
+/* ── 배경 사진 ── */
+const ART = [['dawn', '새벽 산'], ['nightsea', '밤바다'], ['forest', '안개 숲'], ['dune', '모래 언덕'], ['paper', '흰 종이'], ['ink', '먹 산수']];
+const bgUrl = (f) => f.startsWith('art:') ? '/bg-art/' + f.slice(4) + '.svg' : '/bg/' + f;
+function backdrop() {
+  const g = S.set.bg, L = g.files, d = Math.floor((Date.now() - new Date().getTimezoneOffset() * 6e4) / 864e5), f = g.daily && L.length ? L[d % L.length] : g.now, r = document.documentElement;
+  r.classList.toggle('pic', !!f); $('#bg').style.backgroundImage = f ? `url("${bgUrl(f)}")` : ''; r.style.setProperty('--dim', g.dim + '%'); r.style.setProperty('--glass', g.glass + '%');
+}
+async function shrink(file) {
+  const b = await createImageBitmap(file).catch(() => { throw Error('이 사진은 읽을 수 없습니다. JPG나 PNG로 바꿔 주세요'); }), k = Math.min(1, 2560 / b.width, 1600 / Math.min(b.height, b.width * .625)), c = document.createElement('canvas');
+  c.width = Math.round(b.width * Math.min(1, k)); c.height = Math.round(b.height * Math.min(1, k)); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .88);
+}
+const bgBox = () => { const g = S.set.bg; return `<div class="bgs"><button type="button" class="${g.now || g.daily ? '' : 'on'}" data-act="bg-set" data-n="">없음</button>${ART.map(([k, n]) => `<button type="button" class="${!g.daily && g.now === 'art:' + k ? 'on' : ''}" data-act="bg-set" data-n="art:${k}" aria-label="${n}" title="${n}"><img src="/bg-art/${k}.svg" alt=""></button>`).join('')}${g.files.map((f) => `<span><button type="button" class="${!g.daily && f === g.now ? 'on' : ''}" data-act="bg-set" data-n="${f}" aria-label="이 사진으로"><img src="/bg/${f}" alt="" loading="lazy"></button><button type="button" class="x" data-act="bg-drop" data-n="${f}" aria-label="이 사진 빼기">×</button></span>`).join('')}<label class="plus">사진 추가<input name="bgfile" type="file" accept="image/*" multiple></label></div>${g.now || g.daily ? `<div class="fs">${field('그림 어둡게', `<input name="dim" type="range" min="0" max="80" value="${g.dim}">`)}${field('카드 불투명하게', `<input name="glass" type="range" min="20" max="100" value="${g.glass}">`)}${g.files.length ? `<label class="ck"><input type="checkbox" name="daily"${g.daily ? ' checked' : ''}>내 사진을 날마다 바꾸기</label>` : ''}</div>` : ''}<p><b>사진 추가</b>를 누르면 내 사진이나 그림을 여러 장 넣을 수 있습니다. 줄인 사본만 이 PC에 저장하며, 밖으로 보내지 않습니다.</p>`; };
+const bg = async (b) => { S.set = await api('background', b); backdrop(); if ($('#bgbox')) $('#bgbox').innerHTML = bgBox(); };
+
+/* ── 카드 편집: [위, 왼쪽, 아래, 오른쪽] 칸 ── */
+const NAMES = { clock: '시계·날짜', weather: '날씨', bm: '즐겨찾기', cal: '일정·달력', sto: 'PC 저장공간', res: 'PC 리소스', ai: 'AI·구독', memo: '메모', th: 'Threads', vid: '영상' };
+// 숨긴 카드의 자리는 옆 카드가 채운다. 가로로 아주 긴 화면(30칸)은 WIDE를 쓴다
+const LEFT = (th, v, q) => {
+  const L = { clock: [1, 1, 3, 5], weather: [1, 5, 3, 15], th: [10, 1, 13, 15], vid: [6, 1, 13, 10], res: [6, 10, 8, 15], bm: [3, 1, v ? 6 : th ? 7 : 9, 15] };
+  if (v && th) return { ...L, vid: [6, 1, 13, 8], sto: [6, q ? 12 : 8, 8, 15], ai: [8, 8, 11, 15], th: [11, 8, 13, 15], res: [6, 8, 8, 12] };
+  if (v) return q ? { ...L, sto: [8, 10, 10, 15], ai: [10, 10, 13, 15] } : { ...L, sto: [6, 10, 9, 15], ai: [9, 10, 13, 15] };
+  if (th) return q ? { ...L, res: [7, 1, 10, 6], sto: [7, 6, 10, 10], ai: [7, 10, 10, 15] } : { ...L, sto: [7, 1, 10, 6], ai: [7, 6, 10, 15] };
+  return q ? { ...L, res: [9, 1, 11, 6], sto: [11, 1, 13, 6], ai: [9, 6, 13, 15] } : { ...L, sto: [9, 1, 13, 6], ai: [9, 6, 13, 15] };
+};
+const shown = (k) => !S.set.off.includes(k), BASE = () => ({ ...LEFT(shown('th'), shown('vid'), shown('res')), cal: [1, 15, 7, 25], memo: [7, 15, 13, 25] });
+const WIDE = () => { const e = shown('th') ? 24 : 31; return { ...LEFT(false, shown('vid'), shown('res')), cal: [1, 15, 7, e], memo: [7, 15, 13, e], th: [1, 24, 13, 31] }; };
+const NARROW = { clock: 3, sto: 3, res: 3 };  // 내용이 적어 4칸보다 좁아도 되는 카드
+const P = () => S.set.pos || BASE();
+const others = (id, p) => Object.keys(p).filter((k) => k !== id && shown(k));
+const least = (k, ax) => ax ? NARROW[k] || 4 : 2, fits = (z, k) => z[2] - z[0] >= 2 && z[3] - z[1] >= least(k, 1);  // ax 0: 세로, 1: 가로
+const copy = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, [...v]])), cross = (a, b, ax) => a[1 - ax] < b[3 - ax] && b[1 - ax] < a[3 - ax];
+/* 경계선을 한 칸 민다. 맞닿은 카드가 함께 늘고 줄며, 더 줄 수 없는 카드는 그 너머 경계까지 민다 */
+function pushWall(p, ax, id, line, by, depth = 0) {
+  if (line + by < 1 || line + by > (ax ? 25 : 13) || depth > 30) return false;
+  const group = () => { const g = new Set([id]); for (let n = 0; n !== g.size;) { n = g.size; for (const k of others('', p)) if (!g.has(k) && (p[k][ax] === line || p[k][ax + 2] === line) && [...g].some((m) => cross(p[k], p[m], ax))) g.add(k); } return [...g]; };
+  const shrinks = (k) => by > 0 ? p[k][ax] === line : p[k][ax + 2] === line, small = (k) => shrinks(k) && p[k][ax + 2] - p[k][ax] <= least(k, ax);
+  for (const k of group()) if (small(k) && !pushWall(p, ax, k, by > 0 ? p[k][ax + 2] : p[k][ax], by, depth + 1)) return false;
+  const g = group(); if (g.some(small)) return false;
+  for (const k of g) { if (p[k][ax] === line) p[k][ax] += by; else p[k][ax + 2] += by; }
+  return true;
+}
+/* 한 변만 한 칸 늘린다. 자리를 내줄 카드만 그만큼 줄고, 더 줄 수 없으면 밀려난다 */
+function growStep(p, id, side, depth = 0) {
+  const ax = side % 2, by = side < 2 ? -1 : 1, near = (side + 2) % 4, to = p[id][side] + by; if (to < 1 || to > (ax ? 25 : 13) || depth > 12) return false;
+  p[id][side] = to; const z = p[id];
+  for (const k of others(id, p)) { const q = p[k]; if (!(q[0] < z[2] && z[0] < q[2] && q[1] < z[3] && z[1] < q[3])) continue; const full = q[ax + 2] - q[ax] <= least(k, ax); q[near] += by; if (full && !growStep(p, k, side, depth + 1)) return false; }
+  return true;
+}
+/* 잡은 카드만 바꾼다. together(Shift)면 맞닿은 경계선을 함께 옮긴다 */
+function resize(id, side, v, from, together) {
+  let p = copy(from); const ax = side % 2, by = Math.sign(v - p[id][side]), grow = (side < 2) === (by < 0);
+  while (by && p[id][side] !== v) { const q = copy(p); if (together ? !pushWall(q, ax, id, q[id][side], by) : grow ? !growStep(q, id, side) : q[id][ax + 2] - q[id][ax] <= least(id, ax)) break; if (!together && !grow) q[id][side] += by; p = q; }
+  return p;
+}
+/* 카드가 빠진 자리를, 그 변에 딱 맞는 이웃들이 늘어나 채운다 */
+function fillHole(p, id) {
+  const h = p[id]; let best = null;
+  for (const side of [0, 1, 2, 3]) {
+    const ax = side % 2, far = (side + 2) % 4, L = others(id, p).filter((k) => p[k][far] === h[side] && cross(p[k], h, ax));
+    if (L.length && L.every((k) => p[k][1 - ax] >= h[1 - ax] && p[k][3 - ax] <= h[3 - ax]) && L.reduce((a, k) => a + p[k][3 - ax] - p[k][1 - ax], 0) === h[3 - ax] - h[1 - ax] && (!best || L.length < best.L.length)) best = { L, far, to: h[far] };
+  }
+  if (best) for (const k of best.L) p[k][best.far] = best.to; return !!best;
+}
+/* k 카드의 side 쪽을 떼어 id에 준다 */
+function splitFor(p, k, id, side, want) {
+  const ax = side % 2, z = p[k], all = z[ax + 2] - z[ax], a = least(id, ax), b = least(k, ax); if (all < a + b || z[3 - ax] - z[1 - ax] < least(id, 1 - ax)) return false;
+  const n = Math.max(a, Math.min(all - b, want && want <= all * .6 ? want : Math.floor(all / 2))), q = [...z];
+  if (side < 2) { q[ax + 2] = z[ax] + n; z[ax] += n; } else { q[ax] = z[ax + 2] - n; z[ax + 2] -= n; }
+  p[id] = q; return true;
+}
+function emptyAt(p, id, r, c) {
+  const L = others(id, p).map((k) => p[k]), free = (z) => !L.some((q) => q[0] < z[2] && z[0] < q[2] && q[1] < z[3] && z[1] < q[3]), y = Math.floor(r), x = Math.floor(c); let best = null;
+  if (!free([y, x, y + 1, x + 1])) return null;
+  for (let a = y; a >= 1; a--) for (let b = x; b >= 1; b--) { if (!free([a, b, y + 1, x + 1])) break; for (let e = y + 1; e <= 13; e++) { let d = x + 1; if (!free([a, b, e, d])) break; while (d < 25 && free([a, b, e, d + 1])) d++; const z = [a, b, e, d], s = (e - a) * (d - b); if (fits(z, id) && (!best || s > best.s)) best = { z, s }; } }
+  return best && best.z;
+}
+/* (r, c)에 놓았을 때의 배치. 카드 가운데면 자리를 바꾸고, 가장자리면 그쪽에 끼워 넣고, 빈 곳이면 채운다 */
+function dropAt(from, id, r, c, swap) {
+  const p = copy(from), q = p[id], k = others(id, p).find((n) => r >= p[n][0] && r < p[n][2] && c >= p[n][1] && c < p[n][3]);
+  if (r >= q[0] && r < q[2] && c >= q[1] && c < q[3]) return from;
+  if (!k) { const z = emptyAt(p, id, r, c); if (!z) return null; fillHole(p, id); p[id] = emptyAt(p, id, r, c) || z; return p; }
+  const z = p[k], y = (r - z[0]) / (z[2] - z[0]), x = (c - z[1]) / (z[3] - z[1]), near = [[y, 0], [x, 1], [1 - y, 2], [1 - x, 3]].sort((a, b) => a[0] - b[0]);
+  const trade = () => { if (!fits(z, id) || !fits(q, k)) return null; const o = copy(from); o[id] = [...z]; o[k] = [...q]; return o; };
+  if (swap || near[0][0] > .28) { const o = trade(); if (o || swap) return o; }
+  for (const [, side] of near) { const o = copy(from); fillHole(o, id); if (splitFor(o, k, id, side, q[side % 2 + 2] - q[side % 2])) return o; }
+  return trade();
+}
+function hideCard(k) { const p = copy(P()); S.set.off.push(k); if (S.set.pos) { fillHole(p, k); S.set.pos = p; } }
+function showCard(k) {
+  S.set.off = S.set.off.filter((x) => x !== k); if (!S.set.pos) return; const p = copy(S.set.pos);
+  for (let y = 1; y < 13; y++) for (let x = 1; x < 25; x++) { const z = emptyAt(p, k, y, x); if (z) { p[k] = z; S.set.pos = p; return; } }
+  const size = (n) => (p[n][2] - p[n][0]) * (p[n][3] - p[n][1]), L = others(k, p).sort((a, b) => size(b) - size(a));
+  for (const n of L) { const tall = p[n][2] - p[n][0] >= 4; for (const side of tall ? [2, 3] : [3, 2]) if (splitFor(p, n, k, side)) { S.set.pos = p; return; } }
+  S.set.pos = null;
+}
+const saveLayout = () => run(() => api('settings', { pos: S.set.pos, off: S.set.off }));
+function layout() {
+  const p = P(), g = $('#grid'); const W = WIDE(); g.classList.toggle('cu', S.lay || !!S.set.pos);
+  $$('.card', g).forEach((c) => { const k = c.dataset.card; c.style.setProperty('--a', p[k].join('/')); c.style.setProperty('--w', W[k].join('/')); c.hidden = S.set.off.includes(k); });
+  fitCards(); placeVideo(); if (S.sys) drawPC(); $('#laybtn').textContent = S.lay ? '편집 완료' : '카드 편집'; $('#laybtn').classList.toggle('blue', S.lay); $('#laybar').hidden = !S.lay;
+  if (!S.lay) { $$('.ov', g).forEach((o) => o.remove()); return; }
+  $('#laybar').innerHTML = '<b style="font-weight:500">카드를 끌면 놓일 자리가 점선으로 보입니다. 다른 카드의 가운데에 놓으면 자리를 바꾸고, 가장자리에 놓으면 그쪽에 끼워 넣습니다. 파란 손잡이를 끌면 그 카드만 크기가 바뀌고, Shift를 누른 채 끌면 맞닿은 카드도 함께 바뀝니다.</b>' + S.set.off.map((k) => `<button class="b" data-act="lay-show" data-k="${k}">${NAMES[k]} 다시 표시</button>`).join('') + '<span style="flex:1"></span><button class="b" data-act="lay-reset">처음 배치로</button>';
+  for (const k in p) {
+    let o = $(`.ov[data-k=${k}]`, g); if (S.set.off.includes(k)) { if (o) o.remove(); continue; }
+    if (!o) { o = document.createElement('div'); o.className = 'ov'; o.dataset.k = k; o.innerHTML = `<button class="mv" data-side="-1" aria-label="${NAMES[k]} 옮기기">${NAMES[k]}<span></span></button>` + [0, 1, 2, 3].map((s) => { const t = s % 2; return `<button class="ed e${s}" data-side="${s}" aria-label="${NAMES[k]} ${['위쪽', '왼쪽', '아래쪽', '오른쪽'][s]} 크기 조절"><i></i></button>`; }).join('') + `<button class="b s hide" data-act="lay-hide" data-k="${k}">숨기기</button>`; g.append(o); }
+    o.style.setProperty('--a', p[k].join('/')); $('.mv span', o).textContent = `가로 ${p[k][3] - p[k][1]} · 세로 ${p[k][2] - p[k][0]}`;
+  }
+}
+/* 끄는 동안의 미리보기: 나머지 카드는 바뀔 자리로 옮겨 보이고, 놓일 곳은 점선으로 표시한다 */
+function preview(p, id) {
+  const g = $('#grid'); let h = $('.gh', g); if (!h) { h = document.createElement('div'); h.className = 'gh'; g.append(h); }
+  for (const k of others(id, p)) { const o = $(`.ov[data-k=${k}]`, g); o.style.setProperty('--a', p[k].join('/')); $('.mv span', o).textContent = `가로 ${p[k][3] - p[k][1]} · 세로 ${p[k][2] - p[k][0]}`; }
+  h.style.gridArea = p[id].join('/'); h.textContent = `${NAMES[id]} 놓을 자리 · 가로 ${p[id][3] - p[id][1]} · 세로 ${p[id][2] - p[id][0]}`;
+}
+function layDrag() {
+  const g = $('#grid'); let d = null;
+  const cell = (e) => { const r = g.getBoundingClientRect(); return [Math.min(12.99, Math.max(1, (e.clientY - r.top) / r.height * 12 + 1)), Math.min(24.99, Math.max(1, (e.clientX - r.left) / r.width * 24 + 1))]; };
+  g.addEventListener('pointerdown', (e) => { const b = e.target.closest('.ov [data-side]'); if (!b || e.button || d) return; e.preventDefault(); b.focus(); b.setPointerCapture(e.pointerId); const o = b.parentNode, q = o.getBoundingClientRect(); d = { k: o.dataset.k, side: +b.dataset.side, x: e.clientX, y: e.clientY, from: copy(P()), had: S.set.pos, now: null, o, moved: false }; o.style.transformOrigin = `${e.clientX - q.left}px ${e.clientY - q.top}px`; });
+  g.addEventListener('pointermove', (e) => {
+    if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y, r = g.getBoundingClientRect(); if (!d.moved && Math.abs(dx) + Math.abs(dy) < 8) return; d.moved = true;
+    if (d.side < 0) { d.o.classList.add('fly'); d.o.style.transform = `translate(${dx}px,${dy}px) scale(${Math.min(.6, 260 / d.o.offsetWidth)})`; const p = dropAt(d.from, d.k, ...cell(e)); if (p) { d.now = p; preview(p, d.k); } }
+    else { const v = d.from[d.k][d.side] + Math.round(d.side % 2 ? dx / r.width * 24 : dy / r.height * 12); const key = v + '/' + e.shiftKey; if (key === d.v) return; d.v = key; d.now = resize(d.k, d.side, v, d.from, e.shiftKey); S.set.pos = d.now; layout(); }
+  });
+  const end = (e) => { if (!d) return; const x = d; d = null; x.o.classList.remove('fly'); x.o.style.transform = ''; const h = $('.gh', g); if (h) h.remove(); if (!x.moved) return; S.set.pos = e.type === 'pointerup' && x.now ? x.now : x.had; layout(); if (e.type === 'pointerup' && x.now) saveLayout(); };
+  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && d) { e.preventDefault(); end({ type: 'cancel' }); } });
+  g.addEventListener('keydown', (e) => { const b = e.target.closest('.ov [data-side]'), v = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key]; if (!b || !v || d) return; e.preventDefault(); const k = b.parentNode.dataset.k, s = +b.dataset.side, q = P()[k]; let p = null; if (s < 0) { const r = v[0] ? (v[0] < 0 ? q[0] - .5 : q[2] + .5) : (q[0] + q[2]) / 2, c = v[1] ? (v[1] < 0 ? q[1] - .5 : q[3] + .5) : (q[1] + q[3]) / 2; if (r >= 1 && r < 13 && c >= 1 && c < 25) p = dropAt(P(), k, r, c, true); } else if (v[s % 2]) p = resize(k, s, q[s] + v[s % 2], P(), e.shiftKey); if (p) { S.set.pos = p; layout(); saveLayout(); } });
+}
+function theme(t) { tell({ op: 'theme', dark: t === 'dark' }); document.documentElement.dataset.theme = t; $('#themes').innerHTML = [['light', '라이트'], ['dark', '다크']].map(([k, n]) => `<button data-act="theme" data-t="${k}" class="${k === t ? 'on' : ''}" aria-pressed="${k === t}">${n}</button>`).join(''); }
+const hidePops = () => { $('#power').hidden = true; $('#tk-power').setAttribute('aria-expanded', 'false'); $('#bots').hidden = true; $('#botbtn')?.setAttribute('aria-expanded', 'false'); };
+const setCities = async (L, at = 0) => { S.set = await api('settings', { cities: L }); S.city = Math.min(at, S.set.cities.length - 1); clock.key = ''; clock(); weather(); cityDialog(); };
+function cityDialog() {
+  const L = S.set.cities;
+  sheet('날씨 지역', `<div class="fs">${field('지역 찾기', '<input name="city" autofocus autocomplete="off" placeholder="예: 파주, 제주, 도쿄, London">')}<button class="b dark">찾기</button></div><div class="kw" id="cityres"></div><h3>보고 있는 지역 (6곳까지)</h3><div class="clist">${L.map((c, i) => `<div><b>${esc(c.name)}</b>${i ? `<button type="button" class="b s" data-act="city-first" data-i="${i}">기준으로</button>` : '<small>시계와 날씨의 기준</small>'}${L.length > 1 ? `<button type="button" class="b s red" data-act="city-drop" data-i="${i}">삭제</button>` : ''}</div>`).join('')}</div>`, '', ACT['city-find']);
+}
+
+/* ── 누르기 ── */
+const ACT = {
+  close, rename, theme: async (d) => { const t = d.t || d.k; theme(t); S.set = await api('settings', { theme: t }); pick('theme', t); },
+  part: (d) => { S.part = d.k; pick('part', d.k); $$('[data-part]', dlg).forEach((x) => { x.hidden = x.dataset.part !== d.k; }); },
+  depth: async (d) => { S.set = await api('settings', { depth: d.k }); depth(); pick('depth', d.k); }, settings: (d) => settings(d.to),
+  'bg-open': () => sheet('배경', `<div id="bgbox">${bgBox()}</div>`, '', null, true),
+  'bg-set': (d) => bg({ op: 'set', name: d.n }), 'bg-drop': (d) => { if (confirm('이 사진을 배경 목록에서 뺄까요? 원본 사진은 그대로 있습니다.')) return bg({ op: 'drop', name: d.n }); },
+  scale: async (d) => { S.set = await api('settings', { scale: +d.k }); document.documentElement.style.setProperty('--k', d.k); fitCards(); $$('[data-act=scale]', dlg).forEach((b) => { b.classList.toggle('on', b.dataset.k === d.k); b.setAttribute('aria-pressed', b.dataset.k === d.k); }); },
+  city: (d) => { S.city = +d.i; weather(); }, 'wx-again': weather, 'wx-tab': (d) => { S.wxTab = +d.i; drawWx(); },
+  tab: (d) => { S.tab = +d.i; bookmarks(); }, 'tab-add': () => askName('색인 추가', '', (n) => bm({ op: 'add_tab', name: n })), 'tab-name': () => askName('색인 이름 바꾸기', tab().name, (n) => bm({ op: 'rename_tab', tab: tab().id, name: n })),
+  'tab-drop': () => { if (confirm(`"${tab().name}" 색인을 삭제할까요?${tab().items.length ? ` 안에 있는 ${tab().items.length}개도 함께 빠집니다. 원래 프로그램과 사이트는 그대로입니다.` : ''}`)) return bm({ op: 'drop_tab', tab: tab().id }); },
+  'tab-move': async (d) => { const id = tab().id; await bm({ op: 'move_tab', tab: id, by: +d.by }); S.tab = S.bm.tabs.findIndex((t) => t.id === id); bookmarks(); },
+  'bm-edit': () => { S.bmEdit = !S.bmEdit; bookmarks(); }, 'bm-go': (d) => go(d.id), 'bm-add': addItem, 'bm-item': (d) => editItem(findItem(d.id)), 'bm-drop': (d) => { if (confirm(`"${findItem(d.id).name}"을(를) 즐겨찾기에서 뺄까요?`)) return bm({ op: 'drop', id: d.id }); },
+  'bm-import': () => importer('desktop'), 'bm-from': (d) => importer(d.w), reicon: async () => { await bm({ op: 'reicon', id: dlg.dataset.id }); dlg.close(); toast('아이콘을 다시 가져옵니다'); },
+  pick: async () => { const p = (await api('pick', {})).path; if (p && $('[name=target]', dlg)) { $('[name=target]', dlg).value = p; const n = $('[name=name]', dlg); if (!n.value) n.value = p.split('\\').pop().replace(/\.\w+$/, ''); } },
+  day: (d) => { S.day = d.d; S.list = 'day'; if (!S.week && d.d.slice(0, 7) !== S.month) { S.month = d.d.slice(0, 7); calendar(); } else drawCal(); }, goto: (d) => { S.day = d.id; S.month = d.id.slice(0, 7); S.list = 'day'; calendar(); },
+  'cal-go': (d) => { if (S.week) { S.day = iso(plus(day(S.day), 7 * d.by)); S.month = S.day.slice(0, 7); } else { const m = new Date(+S.month.slice(0, 4), +S.month.slice(5) - 1 + +d.by, 1); S.month = iso(m).slice(0, 7); S.day = S.month === today().slice(0, 7) ? today() : iso(m); } S.list = 'day'; calendar(); },
+  'cal-today': () => { S.day = today(); S.month = S.day.slice(0, 7); S.list = 'day'; calendar(); }, 'cal-view': () => { S.week = !S.week; S.month = S.day.slice(0, 7); calendar(); }, 'cal-list': (d) => { S.list = S.list === d.k ? 'day' : d.k; drawCal(); },
+  'cal-add': () => eventDialog(), ev: (d) => eventDialog(S.ev.find((e) => e.uid === d.u && e.start === d.s)),
+  'ev-drop': async () => { if (!confirm('이 일정을 삭제할까요? 반복 일정이면 모두 삭제됩니다.')) return; await api('events', { op: 'drop', id: dlg.dataset.id }); await calendar(); dlg.close(); },
+  'kind-add': async () => { S.set = await api('settings', { kinds: [...readKinds(), { name: '새 종류', color: '#6a4bb5', words: [] }] }); await calendar(); settings('kinds'); }, 'kind-drop': async (d) => { S.set = await api('settings', { kinds: readKinds().filter((_, i) => i !== +d.i) }); await calendar(); settings('kinds'); },
+  'cal-save': async () => { S.set = await api('calendars', { op: 'add', name: val('cname'), url: val('curl'), color: val('ccolor') }); await calendar(true); settings('cals'); }, 'cal-drop': async (d) => { if (!confirm('이 캘린더 연결을 끊을까요? 구글의 일정은 그대로 있습니다.')) return; S.set = await api('calendars', { op: 'drop', id: d.id }); await calendar(); settings('cals'); },
+  'city-open': cityDialog, 'city-find': async () => { if (!val('city')) throw Error('지역 이름을 적어 주세요'); const L = S.geo = await api('geocode?q=' + encodeURIComponent(val('city'))); $('#cityres').innerHTML = L.map((c, i) => `<span><button type="button" style="padding-right:.9rem" data-act="city-add" data-i="${i}">${esc(c.name)} <small>${esc(c.area)}</small></button></span>`).join('') || '<p>찾지 못했습니다. 시·군 이름만 적거나 영어로 적어 보세요.</p>'; }, 'city-add': (d) => { if (S.set.cities.length >= 6) throw Error('지역은 6곳까지 넣을 수 있습니다'); return setCities([...S.set.cities, S.geo[d.i]], 99); }, 'city-drop': (d) => setCities(S.set.cities.filter((_, i) => i !== +d.i)), 'city-first': (d) => setCities([S.set.cities[d.i], ...S.set.cities.filter((_, i) => i !== +d.i)]),
+  'ai-tab': (d) => { S.aiTab = +d.i; drawAI(); }, ai: async (d) => { await loadUsage(); return aiDialog(d.k); }, site: (d) => openSite(d.u), 'claude-link': async (d) => { claudeInfo = await api('claude', { on: !!d.on }); dlg.close(); drawAI(); toast(claudeInfo.linked ? '연결했습니다. 터미널에서 Claude Code를 쓰면 값이 들어옵니다' : '연결을 끊고 원래 설정으로 되돌렸습니다'); },
+  sub: (d) => subDialog(S.subs.find((s) => s.id === d.id)), 'sub-add': () => subDialog(), 'sub-drop': async () => { if (!confirm('이 구독을 목록에서 삭제할까요?')) return; S.subs = (await api('subs', { op: 'drop', id: dlg.dataset.id })).subs; drawAI(); dlg.close(); },
+  tag: (d) => { S.tag = d.t; memos(); }, note: async (d) => { const n = S.notes.find((x) => x.id === d.id); if (!n) return; if (S.set.off.includes('memo')) return noteDialog(n); S.tag = '전체'; await pickNote(d.id); const o = $('.nt.on'); if (o) o.scrollIntoView({ block: 'nearest' }); $('.card.memo').scrollIntoView({ block: 'nearest' }); },
+  'note-pick': (d) => pickNote(d.id), 'note-new': async () => { await flushNote(); if (S.tag === '휴지통') S.tag = '전체'; S.draft = true; S.note = null; viewNote(true); memos(); V('title').focus(); },
+  'view-trash': async () => { if (S.draft) { pend = null; S.draft = false; return memos(); } const id = S.note; await note({ op: 'trash', id }); toast('휴지통으로 옮겼습니다'); }, 'view-check': () => { const t = V('body'); t.value = t.value.replace(/\n?$/, t.value ? '\n- [ ] ' : '- [ ] '); t.focus(); t.selectionStart = t.value.length; viewChecks(); touchNote(); }, 'note-trash': async () => { dirty = null; const id = dlg.dataset.id; dlg.close(); await note({ op: 'trash', id }); toast('휴지통으로 옮겼습니다'); }, 'note-back': (d) => note({ op: 'restore', id: d.id }),
+  'note-erase': (d) => { if (confirm('이 메모를 완전히 삭제할까요? 되돌릴 수 없습니다.')) return note({ op: 'erase', id: d.id }); }, 'note-empty': () => { if (confirm('휴지통을 비울까요? 되돌릴 수 없습니다.')) return note({ op: 'empty' }); }, 'note-check': () => { const t = $('[name=text]', dlg); t.value = t.value.replace(/\n?$/, t.value ? '\n- [ ] ' : '- [ ] '); t.focus(); t.selectionStart = t.value.length; checks(); }, 'notes-out': exportNotes,
+  'th-side': async (d) => { await saveThreads({ ...pn(), side: d.k }); $$('[data-act=th-side]', dlg).forEach((b) => b.classList.toggle('on', b.dataset.k === d.k)); if (HOST) pane(); else if (S.th) await api('dock', { side: d.k, pane: S.th }); },
+  'th-open': () => showPane('threads'), pane: (d) => showPane(d.k), 'th-go': (d) => { const w = S.set.threads[d.k][d.i]; popup(d.k === 'accounts' ? 'https://www.threads.com/@' + encodeURIComponent(w) : 'https://www.threads.com/search?q=' + encodeURIComponent(w)); }, 'th-drop': (d) => saveThreads({ ...S.set.threads, [d.k]: S.set.threads[d.k].filter((_, i) => i !== +d.i) }),
+  full: () => { hidePops(); tell({ op: 'full', on: !S.full }); }, quit: async () => { await flushNote(); tell({ op: 'close-app' }); },
+  bots: () => { const o = $('#bots').hidden; hidePops(); $('#bots').hidden = !o; $('#botbtn').setAttribute('aria-expanded', o); }, bot: (d) => setBot(d.k, true),
+  'th-bot': async (d) => { await setBot(d.k); $$('[data-act=th-bot]', dlg).forEach((b) => b.classList.toggle('on', b.dataset.k === d.k)); },
+  power: () => { const o = $('#power').hidden; hidePops(); $('#power').hidden = !o; $('#tk-power').setAttribute('aria-expanded', o); },
+  shell: async (d) => { const ask = { restart: 'PC를 다시 시작할까요?', shutdown: 'PC를 종료할까요?' }[d.k]; if (ask && !confirm(ask + ' 저장하지 않은 문서가 있는지 먼저 확인해 주세요.')) return; if (['sleep', 'restart', 'shutdown'].includes(d.k)) await flushNote(); tell({ op: 'shell', name: d.k }); },
+  win: (d) => tell({ op: 'win', id: d.id, end: !!d.end }),
+  'cpu-temp': () => sheet('CPU 온도 연결', `<p>CPU 온도는 Windows가 일반 프로그램에 알려 주지 않습니다. 무료 프로그램 <b>LibreHardwareMonitor</b>를 켜 두면 이 프로그램이 그 값을 받아 옵니다.</p><p>1. 아래 단추로 공식 배포 페이지를 열어 최신판(0.9.5 이상)을 받고 압축을 풉니다. 그보다 낮은 판은 Windows 보안이 막는 드라이버를 쓰므로 받지 마세요.<br>2. LibreHardwareMonitor.exe를 마우스 오른쪽 단추로 눌러 <b>관리자 권한으로 실행</b>합니다. 센서용 드라이버(PawnIO)를 설치할지 물으면 설치합니다.<br>3. 메뉴의 <b>Options → Remote Web Server → Run</b>을 켭니다. 포트는 8085 그대로 둡니다.<br>4. <b>Options</b>에서 <b>Run On Windows Startup</b>, <b>Start Minimized</b>, <b>Minimize To Tray</b>도 켜 두면 다음부터 저절로 이어집니다.</p><p>Windows가 네트워크 접근을 허용할지 물으면 <b>취소</b>하세요. 이 PC 안에서만 쓰므로 필요 없습니다.</p>`, '<button type="button" class="b" data-act="close">닫기</button><span class="sp"></span><button type="button" class="b dark" data-act="site" data-u="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases">배포 페이지 열기</button>'),
+  vid: async (d) => { if (!HOST) { openSite(VIDS.find((v) => v[0] === d.k)[2]); return; } S.set = await api('settings', { video: d.k }); video(); }, 'vid-back': () => tell({ op: 'video-back' }),
+  layout: () => { S.lay = !S.lay; layout(); }, 'lay-hide': (d) => { hideCard(d.k); layout(); saveLayout(); }, 'lay-reset': () => { S.set.pos = null; S.set.off = ['th']; layout(); saveLayout(); },
+  'lay-show': (d) => { showCard(d.k); layout(); saveLayout(); },
+};
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'), pop = e.target.closest('.pop,#tk-power,#botbtn'); if (!pop || (b && b.closest('.pop'))) hidePops(); if (b && ACT[b.dataset.act]) run(() => ACT[b.dataset.act](b.dataset)); });
+document.addEventListener('change', (e) => { const d = e.target.dataset; if (e.target.name === 'done' && e.target.closest('#mview')) run(() => note({ op: 'done', id: S.note, value: e.target.checked })); if (d.line) { const t = $('[name=text]', dlg), L = t.value.split('\n'); L[d.line] = L[d.line].replace(/^- \[[ x]\]/, e.target.checked ? '- [x]' : '- [ ]'); t.value = L.join('\n'); } });
+document.addEventListener('input', (e) => { if (!e.target.closest('#mview') || e.target.name === 'done') return; if (e.target.dataset.vline) { const t = V('body'), L = t.value.split('\n'), i = e.target.dataset.vline; L[i] = L[i].replace(/^- \[[ x]\]/, e.target.checked ? '- [x]' : '- [ ]'); t.value = L.join('\n'); } if (e.target.dataset.vline || e.target.name === 'body') viewChecks(); touchNote(); });
+document.addEventListener('submit', (e) => {
+  if (e.target.id === 'memo-form') { e.preventDefault(); const i = $('#memo-in'), o = quick(i.value); if (o.text) { const raw = i.value; i.value = ''; run(async () => { try { await note({ op: 'add', ...o }); if (!S.draft) await pickNote(S.notes[0].id); } catch (x) { i.value = i.value || raw; throw x; } if (o.time) askNotify(); }); } else if (i.value.trim()) toast('메모 내용을 적어 주세요'); }
+  if (e.target.id === 'th-form') { e.preventDefault(); const v = $('#th-in').value.trim(), t = S.set.threads, k = v[0] === '@' ? 'accounts' : 'keywords'; if (v) run(async () => { await saveThreads({ ...t, [k]: [...t[k], v] }); $('#th-in').focus(); }); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !dlg.open) hidePops();
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && dlg.open) $('form', dlg).requestSubmit();
+});
+
+/* ── 서버와의 연결 ── */
+let miss = 0;
+async function beat() { try { await api('heartbeat', { tab: TAB }); if (miss > 2) location.reload(); miss = 0; $('#offline').hidden = true; } catch (e) { if (++miss > 2) { $('#offline').hidden = false; if (miss === 3) tell({ op: 'offline' }); } } }
+addEventListener('pagehide', () => { if (pend && pend.text.trim()) fetch('/api/notes', { method: 'POST', keepalive: true, headers: { 'X-HD-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(pend) }); });
+addEventListener('pagehide', () => navigator.sendBeacon('/api/tab-close', JSON.stringify({ tab: TAB, token: TOKEN })));
+addEventListener('pageshow', (e) => { if (e.persisted) beat(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { beat(); loadUsage(); storage(); } });
+
+/* 비·눈은 이 창을 보고 있을 때만 움직인다 */
+const calm = () => document.documentElement.classList.toggle('calm', !document.hasFocus()); addEventListener('focus', calm); addEventListener('blur', calm); calm();
+
+run(async () => {
+  beat(); setInterval(beat, 4000); new ResizeObserver(fitDrives).observe($('#sto')); const cards = new ResizeObserver(() => { fitCards(); seam(); }); $$('.card').forEach((c) => cards.observe(c));
+  const watch = (q, size, draw) => { let was = ''; new ResizeObserver(() => { if (!S.set) return; const m = open2(q, ...size); if (m !== was) { was = m; draw(); } }).observe($(q).closest('.index')); };
+  watch('#wx', [46, 16], drawWx); watch('#ai-page', [34, 25], drawAI);
+  const d = await api('state'); S.set = d.settings; S.bm = d.bookmarks; S.notes = d.notes.notes; S.subs = d.subs.subs; S.version = d.version;
+  named(); depth(); theme(S.set.theme); backdrop(); layout(); clock(); bookmarks(); threads(); video(); memos(); drawAI(); bmDrag(); layDrag(); if (HOST) { pane(); net(); $('#fullbtn').hidden = false; if (S.set.full) tell({ op: 'full', on: true }); } if (d.pending) icons();
+  new ResizeObserver(placeVideo).observe($('#vid')); new MutationObserver(placeVideo).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] }); addEventListener('resize', placeVideo); document.addEventListener('scroll', placeVideo, true);
+  weather(); calendar(); storage(); sys(); setTimeout(sys, 2500); setInterval(sys, 4000); loadUsage(); remind(); api('claude').then((c) => { claudeInfo = c; drawAI(); }).catch(() => {});
+  let was = today(); setInterval(() => { clock(); remind(); placeVideo(); if (was !== today()) { if (S.day === was) { S.day = today(); S.month = S.day.slice(0, 7); } was = today(); backdrop(); memos(); drawAI(); calendar(); } }, 1000);
+  setInterval(weather, 15 * 6e4); setInterval(calendar, 10 * 6e4); setInterval(loadUsage, 6e4); setInterval(storage, 5 * 6e4);
+});
