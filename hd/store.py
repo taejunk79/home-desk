@@ -1,5 +1,5 @@
 """data/ 폴더 저장소. 쓰기는 임시 파일을 거쳐 통째로 바꾸므로 중간에 꺼져도 깨지지 않는다."""
-import base64, ctypes, datetime, json, os, shutil, sys, threading, uuid
+import base64, ctypes, datetime, json, os, shutil, sys, threading, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +37,17 @@ def ensure():
         d.mkdir(parents=True, exist_ok=True)
 
 
+def _patient(fn, tries=10):
+    """백신이나 동기화 프로그램이 파일을 잠깐 붙잡으면 조금 뒤 다시 해 본다."""
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(.1)
+
+
 def load(name):
     with LOCK:
         base = json.loads(json.dumps(DEFAULTS[name]))
@@ -44,10 +55,11 @@ def load(name):
         if not p.exists():
             return base
         try:
-            got = json.loads(p.read_text("utf-8"))
+            # 읽지 못한 것(OSError)은 깨진 것이 아니다. 백업으로 덮으면 오늘 적은 내용이 사라지므로 그대로 알린다
+            got = json.loads(_patient(lambda: p.read_text("utf-8")))
             if not isinstance(got, dict):
                 raise ValueError("형식 오류")
-        except (ValueError, OSError) as e:
+        except ValueError as e:
             # 깨진 파일은 지우지 않고 옆에 남긴 뒤 최근 백업으로 되돌린다
             keep = p.with_name("%s.broken-%s.json" % (name, datetime.datetime.now().strftime("%Y%m%d%H%M%S")))
             try:
@@ -120,7 +132,7 @@ def write_atomic(path, blob):
             f.write(blob)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _patient(lambda: os.replace(tmp, path))
     finally:
         if tmp.exists():
             tmp.unlink()

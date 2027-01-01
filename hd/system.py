@@ -4,12 +4,14 @@ import os, sys, threading, time, traceback
 _lock = threading.Lock()
 _last = {"at": 0, "out": {}, "all": None, "mine": {}, "bad": False}
 
+PARTS = ("homedesk.exe", "msedgewebview2.exe", "python.exe", "pythonw.exe")
+
 
 def family(rows, me):
-    """(번호, 부모, 이름) 목록에서 Home Desk 창과 이 서버, 그 아래에서 켜진 것을 모두 고른다."""
+    """(번호, 부모, 이름) 목록에서 Home Desk 창과 이 서버, 그 아래의 화면 구성 요소를 고른다. 즐겨찾기에서 켠 프로그램은 세지 않는다."""
     mine = {p for p, _, n in rows if n.lower() == "homedesk.exe"} | {me}
     while True:
-        more = {p for p, up, _ in rows if up in mine and p not in mine}
+        more = {p for p, up, n in rows if up in mine and p not in mine and n.lower() in PARTS}
         if not more:
             return mine
         mine |= more

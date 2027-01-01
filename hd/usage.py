@@ -109,16 +109,121 @@ def codex_homes():
     return [p for p in c + sorted(Path.home().glob(".codex_*")) if p.is_dir()]
 
 
-def codex(home=None):
+def _codex_windows(lim, at):
+    wins = []
+    for k in ("primary", "secondary"):
+        w = lim.get(k)
+        if w and w.get("used_percent") is not None:
+            r = w.get("resets_at") or (at + w["resets_in_seconds"] if w.get("resets_in_seconds") is not None else None)
+            wins.append(_window(_label(w.get("window_minutes")), w["used_percent"], r))
+    return wins
+
+
+CODEX_EVERY = 4 * 60
+_codex, _codex_lock = {"tried": 0, "at": 0, "limits": None}, threading.Lock()
+
+
+def _codex_ask(home, wait=15):
+    """Codex에 지금 한도를 묻는다(codex app-server). 모델을 부르지 않아 한도가 들지 않는다."""
+    exe = shutil.which("codex")
+    if not exe:
+        return None
+    hide, answer = getattr(subprocess, "CREATE_NO_WINDOW", 0), []
+    p = subprocess.Popen([exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                         errors="replace", cwd=home, env=dict(os.environ, CODEX_HOME=str(home)), creationflags=hide)
+
+    def talk():
+        def send(m):
+            p.stdin.write(json.dumps(m) + "\n")
+            p.stdin.flush()
+        try:
+            send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "home-desk", "version": "1"}}})
+            for line in p.stdout:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                if d.get("id") == 1:
+                    send({"method": "initialized"})
+                    send({"id": 2, "method": "account/rateLimits/read"})
+                elif d.get("id") == 2:
+                    answer.append(d.get("result"))
+                    return
+        except (OSError, ValueError):
+            pass
+    t = threading.Thread(target=talk, daemon=True)
+    t.start()
+    t.join(wait)
+    try:
+        if not answer:
+            raise subprocess.TimeoutExpired(exe, wait)
+        p.stdin.close()  # 입력을 닫으면 스스로 끝난다
+        p.wait(3)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        if os.name == "nt":  # codex.cmd가 다른 프로세스를 띄우므로 함께 끝낸다
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=hide)
+        else:
+            p.kill()
+    return answer[0] if answer else None
+
+
+def parse_codex(result):
+    """app-server의 답을 기록 파일과 같은 모양으로 바꾼다. 쓸 값이 없으면 None."""
+    rl = result.get("rateLimits") if isinstance(result, dict) else None
+    if not isinstance(rl, dict) or rl.get("limitId") not in (None, "codex"):
+        return None
+    out = {}
+    for k in ("primary", "secondary"):
+        w = rl.get(k)
+        if isinstance(w, dict) and isinstance(w.get("usedPercent"), (int, float)):
+            out[k] = {"used_percent": w["usedPercent"], "window_minutes": w.get("windowDurationMins"), "resets_at": w.get("resetsAt")}
+    return out or None
+
+
+def _codex_refresh(home):
+    try:
+        got = parse_codex(_codex_ask(home))
+        if got:
+            _codex.update(at=time.time(), limits=got)
+        else:
+            print("Codex에서 한도를 읽지 못했습니다. 기록에 남은 값을 씁니다")
+    except (OSError, subprocess.SubprocessError) as e:
+        print("Codex 실행 오류:", type(e).__name__)
+
+
+def codex():
+    """Codex에 직접 물은 값과 기록에 남은 값 가운데 새것. 직접 묻는 데 몇 초 걸리므로 화면은 기다리지 않는다."""
+    log = codex_log()
+    home = log["home"] if log else next((h for h in codex_homes() if (h / "auth.json").exists()), None)
+    if home and not 0 <= time.time() - _codex["tried"] < CODEX_EVERY and _codex_lock.acquire(blocking=False):
+        _codex["tried"] = time.time()
+
+        def job():
+            try:
+                _codex_refresh(home)
+            finally:
+                _codex_lock.release()
+        threading.Thread(target=job, daemon=True).start()
+    live = None
+    if _codex["limits"]:
+        live = {"at": _codex["at"], "source": "Codex", "windows": _codex_windows(_codex["limits"], _codex["at"])}
+    if log:
+        log = {k: v for k, v in log.items() if k != "home"}
+    return max((x for x in (live, log) if x), key=lambda x: x["at"], default=None)
+
+
+def codex_log(home=None):
     files = []
     for h in [Path(home)] if home else codex_homes():
         for p in (h / "sessions").rglob("*.jsonl"):
             try:
-                files.append((p.stat().st_mtime, p))
+                files.append((p.stat().st_mtime, p, h))
             except OSError:
                 pass
     best = None
-    for mt, p in sorted(files, key=lambda x: x[0], reverse=True)[:12]:
+    for mt, p, h in sorted(files, key=lambda x: x[0], reverse=True)[:12]:
         if best and mt < best["at"]:
             break
         try:
@@ -143,15 +248,10 @@ def codex(home=None):
                 at = dt.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
             except (KeyError, ValueError):
                 at = mt
-            wins = []
-            for k in ("primary", "secondary"):
-                w = lim.get(k)
-                if w and w.get("used_percent") is not None:
-                    r = w.get("resets_at") or (at + w["resets_in_seconds"] if w.get("resets_in_seconds") is not None else None)
-                    wins.append(_window(_label(w.get("window_minutes")), w["used_percent"], r))
+            wins = _codex_windows(lim, at)
             if wins:
                 if not best or at > best["at"]:
-                    best = {"at": at, "source": "Codex 기록", "windows": wins}
+                    best = {"at": at, "source": "Codex 기록", "windows": wins, "home": h}
                 break
     return best
 
@@ -217,22 +317,25 @@ def parse_agy(text):
     return rows
 
 
-def _run_agy(cache):
+def _run_agy(cache, old):
     exe = shutil.which("agy") or str(Path.home() / "AppData/Local/agy/bin/agy.exe")
     if not os.path.exists(exe):
         return
+    rows = []
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="agy-", dir=cache.parent, ignore_cleanup_errors=True) as work:
-            r = subprocess.run([exe, "--print", "/usage", "--output-format", "text", "--print-timeout", "40s"], cwd=work, capture_output=True, text=True,
+            r = subprocess.run([exe, "--print", "/usage", "--output-format", "text", "--print-timeout", "40s",
+                                "--log-file", str(cache.parent / "agy.log")], cwd=work, capture_output=True, text=True,
                                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=45, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         rows = parse_agy(r.stdout or "")
         if not rows:
             print("agy에서 Gemini 사용량을 읽지 못했습니다")
-        # 실패해도 시각을 남겨 반복 실행을 막는다. 띠와 같은 파일을 써서 agy를 두 번 부르지 않는다
-        store.write_atomic(cache, json.dumps({"at": time.time(), "rows": rows}).encode("utf-8"))
     except (OSError, subprocess.SubprocessError) as e:
         print("agy 실행 오류:", type(e).__name__)
+    now = time.time()
+    # 실패하면 앞 값을 그대로 두고 물어본 시각만 남겨, 30분 안에 거듭 부르지 않는다
+    store.write_atomic(cache, json.dumps({"at": now, "tried": now, "rows": rows} if rows else dict(old, tried=now)).encode("utf-8"))
 
 
 def gemini():
@@ -242,10 +345,10 @@ def gemini():
     except (OSError, ValueError):
         pass
     at = d.get("at") or 0
-    if not 0 <= time.time() - at < GEMINI_EVERY and _agy.acquire(blocking=False):
+    if not 0 <= time.time() - (d.get("tried") or at) < GEMINI_EVERY and _agy.acquire(blocking=False):
         def job():
             try:
-                _run_agy(cache)
+                _run_agy(cache, d)
             finally:
                 _agy.release()
         threading.Thread(target=job, daemon=True).start()  # 6초쯤 걸리므로 화면은 기다리지 않는다

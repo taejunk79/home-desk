@@ -41,10 +41,41 @@ class Percent(unittest.TestCase):
         row = lambda p: json.dumps({"timestamp": "2027-01-01T01:00:00Z", "payload": {"type": "token_count", "rate_limits": p}})
         (d / "rollout-a.jsonl").write_text(row({"primary": {"used_percent": 9, "window_minutes": 300, "resets_at": soon}}) + "\n" +
                                            row({"primary": {"used_percent": 12, "window_minutes": 300, "resets_at": soon}, "secondary": {"used_percent": 50, "window_minutes": 10080, "resets_at": 1000}}) + "\n" + row(None) + "\n{깨진 줄 \"rate_limits\"")
-        got = usage.codex(home)["windows"]
+        got = usage.codex_log(home)["windows"]
         self.assertEqual((got[0]["pct"], got[0]["label"]), (12, "5시간"))
         self.assertEqual((got[1]["pct"], got[1].get("renewed")), (0, True))
-        self.assertIsNone(usage.codex(home / "none"))
+        self.assertIsNone(usage.codex_log(home / "none"))
+
+    def test_codex_live(self):
+        from unittest import mock
+        soon = int(time.time()) + 3600
+        ans = {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 55, "windowDurationMins": 300, "resetsAt": soon}, "secondary": None}}
+        for bad in (None, {}, {"rateLimits": None}, {"rateLimits": {"limitId": "other", "primary": {"usedPercent": 1}}}, {"rateLimits": {"primary": {"usedPercent": None}}}):
+            self.assertIsNone(usage.parse_codex(bad))
+        h = Path(tempfile.mkdtemp())
+        old = {"at": time.time() - 18000, "source": "Codex 기록", "windows": [{"label": "5시간", "pct": 54, "reset": soon}], "home": h}
+        state = {"tried": 0, "at": 0, "limits": None}
+
+        def settle():
+            end = time.time() + 5
+            while usage._codex_lock.locked() and time.time() < end:
+                time.sleep(0.01)
+        with mock.patch.dict(usage._codex, state), mock.patch.object(usage, "codex_log", lambda: dict(old)), mock.patch.object(usage, "_codex_ask", side_effect=[ans, None]) as ask:
+            first = usage.codex()
+            settle()
+            self.assertNotIn("home", first)
+            got = usage.codex()
+            self.assertEqual((got["source"], got["windows"][0]["pct"], got["windows"][0]["label"]), ("Codex", 55, "5시간"))
+            self.assertEqual(ask.call_count, 1)  # 4분 안에는 다시 묻지 않는다
+            usage._codex["tried"] = 0
+            usage.codex()
+            settle()
+            self.assertEqual(usage.codex()["windows"][0]["pct"], 55)  # 못 읽으면 앞 값을 그대로 쓴다
+            self.assertEqual(ask.call_count, 2)
+        with mock.patch.dict(usage._codex, state), mock.patch.object(usage, "codex_log", lambda: dict(old)), mock.patch.object(usage, "_codex_ask", side_effect=OSError):
+            usage.codex()
+            settle()
+            self.assertEqual(usage.codex()["source"], "Codex 기록")
 
 
 class Band(unittest.TestCase):
@@ -83,6 +114,19 @@ class Band(unittest.TestCase):
         (d / "gemini-usage.json").write_text(json.dumps({"at": time.time(), "rows": rows + [["seven_day", "none", None]]}))
         g = usage.gemini()["windows"]
         self.assertEqual([(w["pct"], bool(w["reset"])) for w in g], [(3, True), (20, False)])
+        # 실패하면 앞 값을 두고 물어본 시각만 남긴다. 기록 파일은 하나만 쓴다
+        cache, old = d / "gemini-usage.json", {"at": time.time() - 3600, "rows": rows}
+        with mock.patch.object(usage.shutil, "which", lambda n: sys.executable):
+            for bad in (mock.Mock(side_effect=usage.subprocess.TimeoutExpired("agy", 45)), mock.Mock(return_value=mock.Mock(stdout=""))):
+                with mock.patch.object(usage.subprocess, "run", bad):
+                    usage._run_agy(cache, old)
+                got = json.loads(cache.read_text("utf-8"))
+                self.assertEqual((got["at"], got["rows"]), (old["at"], [list(r) for r in rows]))
+                self.assertLess(time.time() - got["tried"], 5)
+                self.assertIn("--log-file", bad.call_args[0][0])
+            with mock.patch.object(usage.subprocess, "run", mock.Mock(return_value=mock.Mock(stdout=out))):
+                usage._run_agy(cache, old)
+            self.assertLess(time.time() - json.loads(cache.read_text("utf-8"))["at"], 5)
 
 
 ICS = """BEGIN:VCALENDAR\r
@@ -250,6 +294,30 @@ class Store(unittest.TestCase):
         (Path(TMP) / "notes.json").write_text("{깨짐", "utf-8")
         self.assertEqual(store.load("notes")["notes"][0]["text"], "백업될 메모")
         self.assertTrue(list(Path(TMP).glob("notes.broken-*")))
+
+    def test_busy_file_is_not_broken(self):
+        """다른 프로그램이 파일을 붙잡고 있을 때 어제 백업으로 덮지 않는다."""
+        from unittest import mock
+        server.notes({"op": "add", "text": "오늘 적은 메모"})
+        raw, read, left = (Path(TMP) / "notes.json").read_bytes(), Path.read_text, [2]
+
+        def busy(p, *a, **k):
+            if p.name == "notes.json" and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "사용 중")
+            return read(p, *a, **k)
+        with mock.patch.object(store.time, "sleep"), mock.patch.object(Path, "read_text", busy):
+            self.assertEqual(store.load("notes")["notes"][0]["text"], "오늘 적은 메모")
+            left[0] = 99
+            with self.assertRaises(PermissionError):
+                store.load("notes")
+        self.assertEqual((Path(TMP) / "notes.json").read_bytes(), raw)
+
+    def test_family(self):
+        from hd import system
+        rows = [(1, 0, "explorer.exe"), (2, 1, "HomeDesk.exe"), (3, 2, "msedgewebview2.exe"), (4, 3, "msedgewebview2.exe"), (5, 2, "pythonw.exe"), (6, 5, "pythonw.exe"),
+                (7, 6, "Game.exe"), (8, 7, "msedgewebview2.exe"), (9, 1, "msedgewebview2.exe")]
+        self.assertEqual(system.family(rows, 6), {2, 3, 4, 5, 6})
 
     def test_notes(self):
         d = server.notes({"op": "add", "text": "계약서 확인", "tags": ["#유통"], "due": "2027-01-04", "time": "09:30"})
