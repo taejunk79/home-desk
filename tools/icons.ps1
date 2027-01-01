@@ -30,7 +30,8 @@ public static class HomeDeskIcon {
           BitmapData d = raw.LockBits(r, ImageLockMode.ReadOnly, raw.PixelFormat);
           try {
             byte[] b = new byte[Math.Abs(d.Stride) * d.Height];
-            Marshal.Copy(d.Scan0, b, 0, b.Length);
+            // A bottom-up bitmap has a negative stride: Scan0 is then the last row in memory, so start from the first one.
+            Marshal.Copy(d.Stride < 0 ? new IntPtr(d.Scan0.ToInt64() + (long)d.Stride * (d.Height - 1)) : d.Scan0, b, 0, b.Length);
             for (int i = 3; i < b.Length; i += 4) if (b[i] != 0) { alpha = true; break; }
             if (alpha) using (Bitmap p = new Bitmap(d.Width, d.Height, d.Stride, PixelFormat.Format32bppPArgb, d.Scan0)) p.Save(dst, ImageFormat.Png);
           } finally { raw.UnlockBits(d); }

@@ -395,6 +395,16 @@ class Dock(unittest.TestCase):
         with mock.patch.object(shortcuts, "direct_icon", read):
             self.assertEqual(shortcuts.app_icons([a, b]), {"b": b"PNG"})
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows에서만")
+    def test_icon_tool(self):  # Windows가 거꾸로 저장된 그림을 주어도 꺼지지 않는다
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "a.png"
+            (Path(d) / "list.json").write_text(json.dumps([{"src": os.path.expandvars(r"%windir%\explorer.exe"), "out": str(out)}]), "ascii")
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(store.ROOT / "tools" / "icons.ps1"), str(Path(d) / "list.json")], capture_output=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr[:300])
+            self.assertTrue(out.read_bytes().startswith(b"\x89PNG"))
+
     def test_gemini_beside_desktop_window(self):
         w = FakeWin([(9, "홈 • Threads"), (1, "Google Gemini"), (2, "Home Desk")])
         self.assertTrue(dock.arrange(w, "right", dock._now["id"], lambda s: w.dead.add(1) if s == 1 else None, site="gemini", width=620))
