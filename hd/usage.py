@@ -298,7 +298,7 @@ def band_claude():
     return {"at": at, "source": "handoff-band", "windows": wins} if wins and at else None
 
 
-GEMINI_EVERY = 30 * 60
+GEMINI_EVERY = 10 * 60
 _agy = threading.Lock()
 
 
@@ -334,7 +334,7 @@ def _run_agy(cache, old):
     except (OSError, subprocess.SubprocessError) as e:
         print("agy 실행 오류:", type(e).__name__)
     now = time.time()
-    # 실패하면 앞 값을 그대로 두고 물어본 시각만 남겨, 30분 안에 거듭 부르지 않는다
+    # 실패하면 앞 값을 그대로 두고 물어본 시각만 남겨, 10분 안에 거듭 부르지 않는다
     store.write_atomic(cache, json.dumps({"at": now, "tried": now, "rows": rows} if rows else dict(old, tried=now)).encode("utf-8"))
 
 
