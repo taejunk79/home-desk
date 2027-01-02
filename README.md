@@ -77,7 +77,7 @@ Python이 없으면 설치 창이 받는 곳을 알려 줍니다.
 
 ## 라이선스
 
-[MIT 라이선스](LICENSE)입니다. 자유롭게 쓰고 고치고 배포할 수 있습니다. 그대로든 고쳐서든 배포할 때는 `LICENSE`의 저작권 표시와 출처 주소(https://github.com/taejunk79/home-desk)를 지우지 말고 함께 넣어 주세요.
+[MIT 라이선스](LICENSE)입니다. 자유롭게 쓰고 고치고 배포할 수 있습니다. 그대로든 고쳐서든 배포할 때는 `LICENSE`의 저작권 표시와 출처 주소(https://github.com/unwritten-kr/home-desk)를 지우지 말고 함께 넣어 주세요.
 
 함께 든 Microsoft WebView2 SDK(`app/THIRD-PARTY.txt`)와 Pretendard 글꼴(`web/fonts/Pretendard-LICENSE.txt`)은 각자의 라이선스를 따릅니다.
 
