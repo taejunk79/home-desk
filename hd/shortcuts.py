@@ -391,12 +391,12 @@ def fetch_icons(items):
 
 def refresh():
     """아이콘 읽는 방법이 나아졌을 때 한 번, 직접 고른 그림을 뺀 프로그램 아이콘을 다시 가져온다. 새로 얻기 전까지는 쓰던 그림을 둔다."""
-    fetch_icons([i for t in store.load("bookmarks")["tabs"] for i in t["items"] if i["kind"] == "app" and not i.get("custom")])
+    fetch_icons([i for t in shelves(store.load("bookmarks")) for i in t["items"] if i["kind"] == "app" and not i.get("custom")])
 
 
 def heal():
     """켤 때 아이콘이 없는 항목만 다시 가져온다."""
-    fetch_icons([i for t in store.load("bookmarks")["tabs"] for i in t["items"] if not i.get("icon")])
+    fetch_icons([i for t in shelves(store.load("bookmarks")) for i in t["items"] if not i.get("icon")])
 
 
 def pending():
@@ -404,8 +404,13 @@ def pending():
 
 
 # ── 저장 구조 ──
+def shelves(b):
+    """항목이 놓이는 자리: 색인들과, 카드 제목 옆의 빠른 실행 줄."""
+    return b["tabs"] + [{"id": "quick", "items": b["quick"]}]
+
+
 def find(b, item_id):
-    for t in b["tabs"]:
+    for t in shelves(b):
         for i in t["items"]:
             if i["id"] == item_id:
                 return t, i
@@ -417,6 +422,26 @@ def _tab(b, tid):
         if t["id"] == tid:
             return t
     raise ValueError("색인을 찾을 수 없습니다")
+
+
+def _shelf(b, tid):
+    return shelves(b)[-1] if tid == "quick" else _tab(b, tid)
+
+
+def clone(item):
+    """빠른 실행에 함께 둘 사본. 바로가기와 아이콘 파일도 따로 두어, 한쪽을 빼도 다른 쪽은 그대로다."""
+    new = dict(item, id=store.new_id(), src=item["id"])
+    for folder, key in (("links", "link"), ("icons", "icon")):
+        if item.get(key):
+            f = store.DATA / folder / item[key]
+            new[key] = "%s-%s%s" % (new["id"], store.new_id()[:6], f.suffix)
+            try:
+                shutil.copy2(f, f.with_name(new[key]))
+            except OSError:
+                if key == "link":
+                    raise ValueError("바로가기 파일을 찾을 수 없습니다. 지우고 다시 추가해 주세요")
+                new[key] = None
+    return new
 
 
 def _name(v, what="이름"):
@@ -448,7 +473,7 @@ def edit(q):
             j = max(0, min(len(b["tabs"]) - 1, i + (1 if q.get("by", 1) > 0 else -1)))
             b["tabs"].insert(j, b["tabs"].pop(i))
         elif op in ("add", "add_many", "import"):
-            t = _tab(b, q["tab"])
+            t = _shelf(b, q["tab"])
             rows = [q] if op == "add" else q.get("items", []) if op == "add_many" else q.get("ids", [])
             for r in rows[:300]:
                 try:
@@ -459,7 +484,7 @@ def edit(q):
                     errors.append(str(e) if isinstance(e, ValueError) else "바로가기를 읽지 못했습니다")
             if errors and not fresh:
                 raise ValueError(errors[0])
-        elif op in ("drop", "rename", "move", "icon", "reicon"):
+        elif op in ("drop", "rename", "move", "icon", "reicon", "pin"):
             t, it = find(b, q.get("id"))
             if not it:
                 raise ValueError("항목을 찾을 수 없습니다")
@@ -473,9 +498,18 @@ def edit(q):
                     if url != it["url"]:
                         it["url"] = url
                         fresh.append(it)
+            elif op == "pin":
+                if t["id"] == "quick" or any(x.get("src") == it["id"] for x in b["quick"]):
+                    raise ValueError("이미 빠른 실행에 있습니다")
+                new, n = clone(it), q.get("index")
+                b["quick"].insert(len(b["quick"]) if n is None else max(0, int(n)), new)
+                if not new.get("icon"):
+                    fresh.append(new)
             elif op == "move":
+                dst = _shelf(b, q.get("tab") or t["id"])
                 t["items"].remove(it)
-                dst = _tab(b, q.get("tab") or t["id"])
+                if dst["id"] != "quick":
+                    it.pop("src", None)
                 n = q.get("index")
                 dst["items"].insert(len(dst["items"]) if n is None else max(0, int(n)), it)
             elif op == "icon":

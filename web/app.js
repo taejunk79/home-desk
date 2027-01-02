@@ -126,14 +126,22 @@ const PAL = ['#2f6b4f', '#2b62c9', '#a63d78', '#1e6f9f', '#8a5a00', '#6a4bb5', '
 const hue = (s) => PAL[[...s].reduce((a, c) => a + c.codePointAt(0), 0) % PAL.length];
 const face = (i) => i.icon ? `<i class="img"><img src="/icon/${esc(i.icon)}" alt="" draggable="false"></i>` : `<i style="background:${hue(i.name)}">${esc([...i.name][0].toUpperCase())}</i>`;
 const tab = () => S.bm.tabs[S.tab] || S.bm.tabs[S.tab = 0];
+const isQuick = (id) => S.bm.quick.some((i) => i.id === id);
+/* 카드 제목 옆의 빠른 실행. 많아지면 아이콘이 함께 작아지고, 그래도 넘치면 옆으로 넘긴다 */
+function quickBar() {
+  const L = S.bm.quick = S.bm.quick || [], x = ($('#bm-quick .ql') || {}).scrollLeft || 0;
+  $('#bm-quick').innerHTML = (L.length ? `<div class="ql">${L.map((i, k) => `<div class="qk" data-id="${i.id}" data-k="${k}"${S.bmEdit ? ' draggable="true"' : ''}><button data-act="${S.bmEdit ? 'bm-item' : 'bm-go'}" data-id="${i.id}" title="${esc(i.name + (i.url ? '\n' + i.url : ''))}" aria-label="${esc(i.name)}">${face(i)}</button>${S.bmEdit ? `<button class="x" data-act="bm-drop" data-id="${i.id}" aria-label="${esc(i.name)} 빼기">×</button>` : ''}</div>`).join('')}</div>` : '')
+    + `<button class="qa" data-act="qk-add" title="빠른 실행에 추가" aria-label="빠른 실행에 추가">+${L.length ? '' : '<span>빠른 실행</span>'}</button>`;
+  $('#bm-quick').classList.toggle('edit', S.bmEdit); if (x) $('#bm-quick .ql').scrollLeft = x;
+}
 function bookmarks() {
-  const t = tab(); $('#bm-edit').textContent = S.bmEdit ? '완료' : '편집'; $('#bm-edit').classList.toggle('on', S.bmEdit);
+  const t = tab(); quickBar(); $('#bm-edit').textContent = S.bmEdit ? '완료' : '편집'; $('#bm-edit').classList.toggle('on', S.bmEdit);
   $('#bm-tabs').innerHTML = S.bm.tabs.map((x, i) => `<button class="tb${i === S.tab ? ' on' : ''}" data-act="tab" data-i="${i}" data-tab="${x.id}" aria-pressed="${i === S.tab}" title="${esc(x.name)}">${esc(x.name)}</button>`).join('') + '<button class="tb add" data-act="tab-add" aria-label="색인 추가">+</button>';
-  $('#bm-page').innerHTML = (S.bmEdit ? `<div class="tip"><span>항목을 누르면 고치고, 끌면 순서나 색인이 바뀝니다.</span><button class="b s" data-act="tab-move" data-by="-1" aria-label="색인 왼쪽으로">← 색인</button><button class="b s" data-act="tab-move" data-by="1" aria-label="색인 오른쪽으로">색인 →</button><button class="b s" data-act="tab-name">이름 바꾸기</button><button class="b s red" data-act="tab-drop">색인 삭제</button></div>` : '')
+  $('#bm-page').innerHTML = (S.bmEdit ? `<div class="tip"><span>항목을 누르면 고치고, 끌면 순서나 색인이 바뀝니다. 제목 옆으로 끌면 빠른 실행에도 들어갑니다.</span><button class="b s" data-act="tab-move" data-by="-1" aria-label="색인 왼쪽으로">← 색인</button><button class="b s" data-act="tab-move" data-by="1" aria-label="색인 오른쪽으로">색인 →</button><button class="b s" data-act="tab-name">이름 바꾸기</button><button class="b s red" data-act="tab-drop">색인 삭제</button></div>` : '')
     + `<div class="tiles">${t.items.map((i, k) => `<div class="wrap" data-id="${i.id}" data-k="${k}"${S.bmEdit ? ' draggable="true"' : ''}>${S.bmEdit ? `<button class="x" data-act="bm-drop" data-id="${i.id}" aria-label="${esc(i.name)} 빼기">×</button>` : ''}<button class="tile" data-act="${S.bmEdit ? 'bm-item' : 'bm-go'}" data-id="${i.id}" title="${esc(i.name + (i.url ? '\n' + i.url : ''))}">${face(i)}<span class="el">${esc(i.name)}</span></button></div>`).join('')}<button class="tile plus" data-act="bm-add"><i>+</i>추가</button></div>`
     + (t.items.length ? '' : '<p class="empty">아직 비어 있습니다. <b>추가</b>로 사이트나 프로그램을 넣거나, 위의 <b>가져오기</b>로 바탕화면 바로가기를 한꺼번에 넣으세요.</p>');
 }
-const findItem = (id) => S.bm.tabs.flatMap((t) => t.items).find((i) => i.id === id);
+const findItem = (id) => [...S.bm.tabs.flatMap((t) => t.items), ...S.bm.quick].find((i) => i.id === id);
 function openSite(u) { if (/^https?:\/\//i.test(u)) window.open(u, '_blank', 'noopener,noreferrer'); }
 async function go(id) { const i = findItem(id); if (!i) return; if (i.kind === 'web') return openSite(i.url); tell({ op: 'launching' }); const r = await api('launch', { id }); tell({ op: 'launched', exe: r.exe || [] }); toast(i.name + ' 실행'); }
 async function bm(body) {
@@ -143,13 +151,18 @@ async function bm(body) {
 }
 let iconT, iconN = 0;
 function icons() { clearTimeout(iconT); iconN = 0; const go = async () => { const d = await api('bookmarks').catch(() => null); if (d) { S.bm = d.bookmarks; if (!S.drag) bookmarks(); if (d.pending && iconN++ < 60) iconT = setTimeout(go, 1500); } }; iconT = setTimeout(go, 1200); }
-document.addEventListener('load', (e) => { const m = e.target; if (m.tagName === 'IMG' && m.closest('.tile i') && m.naturalWidth && m.naturalWidth < 40) m.parentNode.classList.add('small'); }, true);
-document.addEventListener('error', (e) => { const m = e.target; if (m.tagName === 'IMG' && m.closest('.tile')) { const i = findItem(m.closest('[data-id]').dataset.id); if (i) m.parentNode.outerHTML = face({ ...i, icon: null }); } }, true);
+document.addEventListener('load', (e) => { const m = e.target; if (m.tagName === 'IMG' && m.closest('.tile i,.qk i') && m.naturalWidth && m.naturalWidth < 40) m.parentNode.classList.add('small'); }, true);
+document.addEventListener('error', (e) => { const m = e.target; if (m.tagName === 'IMG' && m.closest('.tile,.qk')) { const i = findItem(m.closest('[data-id]').dataset.id); if (i) m.parentNode.outerHTML = face({ ...i, icon: null }); } }, true);
 function bmDrag() {
-  const box = $('.bm'); let id; const clear = () => $$('.over', box).forEach((x) => x.classList.remove('over'));
-  box.addEventListener('dragstart', (e) => { const w = e.target.closest('.wrap'); if (!w || !S.bmEdit) return; id = S.drag = w.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); });
-  box.addEventListener('dragover', (e) => { const t = e.target.closest('.wrap,.tb[data-tab]'); if (!id || !t) return; e.preventDefault(); clear(); t.classList.add('over'); });
-  box.addEventListener('drop', (e) => { const t = e.target.closest('.wrap,.tb[data-tab]'); if (!id || !t) return; e.preventDefault(); const x = id; clear(); if (t.dataset.id === x) return; run(() => bm(t.dataset.tab ? { op: 'move', id: x, tab: t.dataset.tab } : { op: 'move', id: x, tab: tab().id, index: +t.dataset.k })); });
+  const box = $('.bm'), SPOT = '.wrap,.qk,.qs,.tb[data-tab]'; let id; const clear = () => $$('.over', box).forEach((x) => x.classList.remove('over'));
+  box.addEventListener('dragstart', (e) => { const w = e.target.closest('.wrap,.qk'); if (!w || !S.bmEdit) return; id = S.drag = w.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); });
+  box.addEventListener('wheel', (e) => { const q = e.target.closest('.ql'); if (q && q.scrollWidth > q.clientWidth && e.deltaY) { e.preventDefault(); q.scrollLeft += e.deltaY; } }, { passive: false });
+  box.addEventListener('dragover', (e) => { const t = e.target.closest(SPOT); if (!id || !t) return; e.preventDefault(); clear(); t.classList.add('over'); });
+  box.addEventListener('drop', (e) => {
+    const t = e.target.closest(SPOT); if (!id || !t) return; e.preventDefault(); const x = id; clear(); if (t.dataset.id === x) return;
+    if (t.closest('.qs')) { const index = t.dataset.k ? +t.dataset.k : undefined; return run(() => isQuick(x) ? bm({ op: 'move', id: x, tab: 'quick', index }) : pin(x, index)); }
+    run(() => bm(t.dataset.tab ? { op: 'move', id: x, tab: t.dataset.tab } : { op: 'move', id: x, tab: tab().id, index: +t.dataset.k }));
+  });
   box.addEventListener('dragend', () => { id = S.drag = null; clear(); });
 }
 
@@ -167,28 +180,31 @@ const val = (n) => { const x = $(`[name=${n}]`, dlg); return x ? (x.type === 'ch
 const field = (label, html) => `<label class="f"><span>${label}</span>${html}</label>`;
 const SAVE = '<span class="sp"></span><button type="button" class="b" data-act="close">취소</button><button class="b dark">저장</button>';
 
-function addItem() {
-  sheet(`"${tab().name}"에 추가`, `${field('이름', '<input name="name" autofocus placeholder="비워 두면 자동으로 정합니다">')}<div class="fs">${field('사이트 주소 또는 프로그램 위치', '<input name="target" placeholder="https://… 또는 C:\\…">')}<button type="button" class="b" data-act="pick">프로그램 찾기</button></div><p>사이트는 새 탭으로 열리고, 프로그램과 게임은 바로 실행됩니다. 아이콘은 자동으로 가져옵니다.</p>`, SAVE,
-    async () => { if (!val('target')) throw Error('사이트 주소나 프로그램 위치를 적어 주세요'); await bm({ op: 'add', tab: tab().id, name: val('name'), target: val('target') }); dlg.close(); });
+async function pin(id, index) { await bm({ op: 'pin', id, index }); toast('빠른 실행에 넣었습니다. 즐겨찾기에도 그대로 있습니다'); }
+function addItem(q) {
+  const have = q ? S.bm.tabs.map((t) => [t.name, t.items.filter((i) => !S.bm.quick.some((x) => x.src === i.id))]).filter((t) => t[1].length) : [];
+  sheet(q ? '빠른 실행에 추가' : `"${tab().name}"에 추가`, `${have.length ? field('즐겨찾기에서 고르기', `<select name="src"><option value="">고르지 않고 아래에 직접 적기</option>${have.map(([n, L]) => `<optgroup label="${esc(n)}">${L.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`) : ''}${field('이름', '<input name="name" autofocus placeholder="비워 두면 자동으로 정합니다">')}<div class="fs">${field('사이트 주소 또는 프로그램 위치', '<input name="target" placeholder="https://… 또는 C:\\…">')}<button type="button" class="b" data-act="pick">프로그램 찾기</button></div><p>사이트는 새 탭으로 열리고, 프로그램과 게임은 바로 실행됩니다. 아이콘은 자동으로 가져옵니다.</p>`, SAVE,
+    async () => { if (val('src')) { await pin(val('src')); return dlg.close(); } if (!val('target')) throw Error('사이트 주소나 프로그램 위치를 적어 주세요'); await bm({ op: 'add', tab: q ? 'quick' : tab().id, name: val('name'), target: val('target') }); dlg.close(); });
 }
 function editItem(i) {
-  sheet('항목 고치기', `${field('이름', `<input name="name" value="${esc(i.name)}" autofocus>`)}${i.kind === 'web' ? field('사이트 주소', `<input name="target" value="${esc(i.url)}">`) : `<p>${esc(i.path || '바로가기로 실행되는 프로그램')}</p>`}
-<div class="fs">${field('색인', `<select name="tab">${S.bm.tabs.map((t) => `<option value="${t.id}"${t.items.some((x) => x.id === i.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}${field('아이콘 그림 바꾸기', '<input name="file" type="file" accept=".png,.jpg,.jpeg,.ico,.webp,.gif,.svg">')}</div>`,
-  '<button type="button" class="b" data-act="reicon">아이콘 다시 가져오기</button>' + SAVE, async () => {
-    const f = $('[name=file]', dlg).files[0], from = S.bm.tabs.find((t) => t.items.some((x) => x.id === i.id)).id;
+  const q = isQuick(i.id);
+  sheet(q ? '빠른 실행 고치기' : '항목 고치기', `${field('이름', `<input name="name" value="${esc(i.name)}" autofocus>`)}${i.kind === 'web' ? field('사이트 주소', `<input name="target" value="${esc(i.url)}">`) : `<p>${esc(i.path || '바로가기로 실행되는 프로그램')}</p>`}
+<div class="fs">${q ? '' : field('색인', `<select name="tab">${S.bm.tabs.map((t) => `<option value="${t.id}"${t.items.some((x) => x.id === i.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}${field('아이콘 그림 바꾸기', '<input name="file" type="file" accept=".png,.jpg,.jpeg,.ico,.webp,.gif,.svg">')}</div>`,
+  '<button type="button" class="b" data-act="reicon">아이콘 다시 가져오기</button>' + (q || S.bm.quick.some((x) => x.src === i.id) ? '' : '<button type="button" class="b" data-act="qk-pin">빠른 실행에도 넣기</button>') + SAVE, async () => {
+    const f = $('[name=file]', dlg).files[0], from = q ? '' : S.bm.tabs.find((t) => t.items.some((x) => x.id === i.id)).id;
     if (f) { if (f.size > 3e6) throw Error('3MB보다 작은 그림을 골라 주세요'); const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); }); await bm({ op: 'icon', id: i.id, data }); }
-    await bm({ op: 'rename', id: i.id, name: val('name'), target: val('target') }); if (val('tab') !== from) await bm({ op: 'move', id: i.id, tab: val('tab') }); dlg.close();
+    await bm({ op: 'rename', id: i.id, name: val('name'), target: val('target') }); if (!q && val('tab') !== from) await bm({ op: 'move', id: i.id, tab: val('tab') }); dlg.close();
   }); dlg.dataset.id = i.id;
 }
 const askName = (title, v, ok) => sheet(title, field('이름', `<input name="name" value="${esc(v)}" maxlength="60" autofocus>`), SAVE, async () => { await ok(val('name')); dlg.close(); });
 async function importer(where) {
   const chrome = where === 'html'; S.found = [];
   const tabs = [['desktop', '바탕화면'], ['start', '시작 메뉴'], ['html', '크롬 즐겨찾기']].map(([k, n]) => `<button type="button" class="${k === where ? 'on' : ''}" data-act="bm-from" data-w="${k}">${n}</button>`).join('');
-  sheet('가져오기', `<div class="fs">${field('넣을 색인', `<select name="tab">${S.bm.tabs.map((t, i) => `<option value="${t.id}"${i === S.tab ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}</div><div class="chips">${tabs}</div>${chrome ? '<p>크롬 주소창에 chrome://bookmarks를 입력하고, 오른쪽 위 점 세 개 메뉴에서 <b>북마크 내보내기</b>로 저장한 파일을 고르세요.</p><input name="html" type="file" accept=".html,.htm">' : ''}<input name="filter" placeholder="목록에서 찾기" aria-label="목록에서 찾기"><div class="pick" id="pick"><p>${chrome ? '파일을 고르면 목록이 나옵니다.' : '찾는 중입니다…'}</p></div>`,
+  sheet('가져오기', `<div class="fs">${field('넣을 색인', `<select name="tab">${S.bm.tabs.map((t, i) => `<option value="${t.id}"${i === S.tab ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="quick">빠른 실행(제목 옆)</option></select>`)}</div><div class="chips">${tabs}</div>${chrome ? '<p>크롬 주소창에 chrome://bookmarks를 입력하고, 오른쪽 위 점 세 개 메뉴에서 <b>북마크 내보내기</b>로 저장한 파일을 고르세요.</p><input name="html" type="file" accept=".html,.htm">' : ''}<input name="filter" placeholder="목록에서 찾기" aria-label="목록에서 찾기"><div class="pick" id="pick"><p>${chrome ? '파일을 고르면 목록이 나옵니다.' : '찾는 중입니다…'}</p></div>`,
     `<label class="ck"><input type="checkbox" name="all">보이는 것 모두</label><span class="sp"></span><button type="button" class="b" data-act="close">닫기</button><button class="b dark" id="pickn">0개 넣기</button>`, async () => {
       const on = $$('#pick input:checked').map((x) => S.found[x.value]); if (!on.length) throw Error('넣을 항목을 골라 주세요');
       const t = val('tab'), d = await bm(chrome ? { op: 'add_many', tab: t, items: on.map((x) => ({ name: x.name, target: x.url })) } : { op: 'import', tab: t, ids: on.map((x) => x.id) });
-      S.tab = S.bm.tabs.findIndex((x) => x.id === t); bookmarks(); dlg.close(); toast(d.added + '개를 넣었습니다' + (d.errors.length ? `. ${d.errors.length}개는 넣지 못했습니다` : ''));
+      if (t !== 'quick') S.tab = S.bm.tabs.findIndex((x) => x.id === t); bookmarks(); dlg.close(); toast(d.added + '개를 넣었습니다' + (d.errors.length ? `. ${d.errors.length}개는 넣지 못했습니다` : ''));
     }, true);
   if (!chrome) { const f = await api('scan?where=' + where); if (dlg.open && $('#pick')) { S.found = f; picks(where === 'start' ? '시작 메뉴에서 바로가기를 찾지 못했습니다.' : '바탕화면에 바로가기가 없습니다.'); } }
 }
@@ -627,7 +643,7 @@ const ACT = {
   tab: (d) => { S.tab = +d.i; bookmarks(); }, 'tab-add': () => askName('색인 추가', '', (n) => bm({ op: 'add_tab', name: n })), 'tab-name': () => askName('색인 이름 바꾸기', tab().name, (n) => bm({ op: 'rename_tab', tab: tab().id, name: n })),
   'tab-drop': () => { if (confirm(`"${tab().name}" 색인을 삭제할까요?${tab().items.length ? ` 안에 있는 ${tab().items.length}개도 함께 빠집니다. 원래 프로그램과 사이트는 그대로입니다.` : ''}`)) return bm({ op: 'drop_tab', tab: tab().id }); },
   'tab-move': async (d) => { const id = tab().id; await bm({ op: 'move_tab', tab: id, by: +d.by }); S.tab = S.bm.tabs.findIndex((t) => t.id === id); bookmarks(); },
-  'bm-edit': () => { S.bmEdit = !S.bmEdit; bookmarks(); }, 'bm-go': (d) => go(d.id), 'bm-add': addItem, 'bm-item': (d) => editItem(findItem(d.id)), 'bm-drop': (d) => { if (confirm(`"${findItem(d.id).name}"을(를) 즐겨찾기에서 뺄까요?`)) return bm({ op: 'drop', id: d.id }); },
+  'bm-edit': () => { S.bmEdit = !S.bmEdit; bookmarks(); }, 'bm-go': (d) => go(d.id), 'bm-add': () => addItem(), 'qk-add': () => addItem(true), 'qk-pin': async () => { await pin(dlg.dataset.id); dlg.close(); }, 'bm-item': (d) => editItem(findItem(d.id)), 'bm-drop': (d) => { if (confirm(`"${findItem(d.id).name}"을(를) ${isQuick(d.id) ? '빠른 실행' : '즐겨찾기'}에서 뺄까요?`)) return bm({ op: 'drop', id: d.id }); },
   'bm-import': () => importer('desktop'), 'bm-from': (d) => importer(d.w), reicon: async () => { await bm({ op: 'reicon', id: dlg.dataset.id }); dlg.close(); toast('아이콘을 다시 가져옵니다'); },
   pick: async () => { const p = (await api('pick', {})).path; if (p && $('[name=target]', dlg)) { $('[name=target]', dlg).value = p; const n = $('[name=name]', dlg); if (!n.value) n.value = p.split('\\').pop().replace(/\.\w+$/, ''); } },
   day: (d) => { S.day = d.d; S.list = 'day'; if (!S.week && d.d.slice(0, 7) !== S.month) { S.month = d.d.slice(0, 7); calendar(); } else drawCal(); }, goto: (d) => { S.day = d.id; S.month = d.id.slice(0, 7); S.list = 'day'; calendar(); },

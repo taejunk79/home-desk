@@ -18,7 +18,7 @@ DEFAULTS = {
         "bg": {"files": [], "now": "", "daily": False, "dim": 10, "glass": 62},
     },
     "bookmarks": {"tabs": [{"id": "t%d" % i, "name": n, "items": []} for i, n in
-                           enumerate(["온라인서점", "CMS", "기관", "게임", "제작 도구", "자료"], 1)]},
+                           enumerate(["온라인서점", "CMS", "기관", "게임", "제작 도구", "자료"], 1)], "quick": []},
     "notes": {"notes": []},
     "subs": {"subs": []},
     "usage": {},

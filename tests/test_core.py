@@ -1,4 +1,4 @@
-import datetime as dt, json, os, sys, tempfile, time, unittest
+import base64, datetime as dt, json, os, sys, tempfile, time, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -235,6 +235,35 @@ class Shortcuts(unittest.TestCase):
         self.assertTrue(shortcuts.target_of(app).exists())
         shortcuts.edit({"op": "drop", "id": app["id"]})
         self.assertFalse(shortcuts.target_of(app).exists())
+
+    def test_quick(self):
+        shortcuts.fetch_icons = lambda items: None
+        store.save("bookmarks", {"tabs": [{"id": "a", "name": "가", "items": []}, {"id": "b", "name": "나", "items": []}]})  # 빠른 실행이 없던 예전 파일
+        src = Path(tempfile.mkdtemp()) / "앱.lnk"
+        src.write_bytes(b"L\0\0\0")
+        app = shortcuts.edit({"op": "add", "tab": "a", "name": "앱", "target": str(src)})["bookmarks"]["tabs"][0]["items"][0]
+        shortcuts.edit({"op": "icon", "id": app["id"], "data": "data:," + base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()})
+        b = shortcuts.edit({"op": "pin", "id": app["id"]})["bookmarks"]
+        old, new = b["tabs"][0]["items"][0], b["quick"][0]
+        self.assertTrue(new["id"] != old["id"] and new["link"] != old["link"] and new["icon"] != old["icon"])
+        for bad in (old["id"], new["id"]):
+            with self.assertRaises(ValueError):
+                shortcuts.edit({"op": "pin", "id": bad})
+        shortcuts.edit({"op": "drop", "id": old["id"]})  # 즐겨찾기에서 빼도 빠른 실행은 남는다
+        self.assertEqual(shortcuts.find(store.load("bookmarks"), new["id"])[1]["name"], "앱")
+        self.assertTrue(shortcuts.target_of(new).exists() and (store.DATA / "icons" / new["icon"]).exists())
+        shortcuts.edit({"op": "add", "tab": "quick", "name": "사이트", "target": "example.com"})
+        b = shortcuts.edit({"op": "move", "id": new["id"], "tab": "quick", "index": 1})["bookmarks"]
+        self.assertEqual([i["name"] for i in b["quick"]], ["사이트", "앱"])
+        b = shortcuts.edit({"op": "move", "id": new["id"], "tab": "b"})["bookmarks"]
+        self.assertEqual(([i["name"] for i in b["quick"]], b["tabs"][1]["items"][0]["name"], "src" in b["tabs"][1]["items"][0]), (["사이트"], "앱", False))
+        for op in ("drop_tab", "rename_tab", "move_tab"):
+            with self.assertRaises(ValueError):
+                shortcuts.edit({"op": op, "tab": "quick", "name": "x"})
+        with self.assertRaises(ValueError):  # 없는 색인으로 옮기라고 해도 잃지 않는다
+            shortcuts.edit({"op": "move", "id": new["id"], "tab": "zz"})
+        self.assertTrue(shortcuts.find(store.load("bookmarks"), new["id"])[1])
+        store.save("bookmarks", store.DEFAULTS["bookmarks"])
 
     def test_game_icons(self):
         d, png = Path(tempfile.mkdtemp()), b"\x89PNG\r\n\x1a\n" + b"0" * 40
