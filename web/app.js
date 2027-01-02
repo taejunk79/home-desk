@@ -68,11 +68,14 @@ function bars(px, left, ms, k) {
   for (const [q, at, goes] of [['.top h1', '0 50%', left], ['.top .tools', '100% 50%', !left], ['#sites .home', '0 50%', left], ['#sites .sts', '0 50%', left], ['.sta', '100% 50%', !left], ['#side2', '100% 0', !left]]) { const el = $(q); if (!el) continue; const s = q.startsWith('.') ? k : 1; play(el, [{ transform: `translateX(${goes ? (left ? px : -px) / barZ : 0}px) scale(${s})`, transformOrigin: at }, { transform: 'none', transformOrigin: at }], o); }
 }
 const zone = (w, h = innerHeight) => [w <= 900, w <= 1199 || (w <= 1599 && w / h <= 1.3) || w / h <= 1.1, w >= 1600 && w / h >= 2.1].join();   // app.css에서 배치가 바뀌는 폭
+/* 좁을 때의 배치(cz)와 아주 넓을 때의 배치(wz)는 이 표시를 따른다. 옆 칸이 들어오기 전에 미리 바꿔, 카드가 옆 칸과 함께 새 자리로 간다 */
+const setZone = (w) => { const z = zone(w).split(','), c = document.documentElement.classList; c.toggle('cz', z[1] === 'true'); c.toggle('wz', z[2] === 'true'); };
+setZone(innerWidth);
 let pre = 0, preT, leaving = null, spotU = 0, calmT;
 /* 움직이는 동안 카드를 그림 한 장씩으로 만들어 옮기고(글자를 매번 새로 그리지 않는다), 크기에 딸린 작은 효과는 멈춘다.
    카드는 늘 그림 한 장씩으로 둔다(app.css의 will-change). 움직이는 도중에 바꾸면 새로 그리는 동안 카드가 한 장면 사라진다 */
 const settle = (ms) => { const c = document.documentElement.classList; c.add('sliding'); clearTimeout(calmT); calmT = setTimeout(() => c.remove('sliding'), ms); };
-function unpre() { clearTimeout(preT); if (!pre) return; pre = 0; for (const k of ['--w', '--pl', '--pr']) document.documentElement.style.removeProperty(k); }
+function unpre() { clearTimeout(preT); if (!pre) return; pre = 0; for (const k of ['--w', '--pl', '--pr']) document.documentElement.style.removeProperty(k); setZone(innerWidth); }
 /* 들어올 때: 창이 아직 넓은 동안 카드만 미리 비켜 선다. 옆 칸이 멎고 창이 좁아지면 덧댄 여백을 걷으므로 보이는 것은 그대로다 */
 /* 사이트와 영상은 창 프로그램이 얹은 것이라, 갈 자리를 미리 알려 카드와 함께 옮기게 한다. 옮기는 동안에는 자리를 따로 보내지 않는다 */
 let ride = 0, rideT;
@@ -83,11 +86,28 @@ function slide(d) {
   if (still() || document.hidden || S.lay) { leaving = null; alight(); return ready(); }
   settle(d.ms + 500); board(d.ms + 900);
   if (!d.show) { leaving = { ...d, px, until: Date.now() + 700 }; if (Math.abs(innerWidth - spotW) > 40) leave(); return; }
-  const w = innerWidth - px; if (zone(w) !== zone(innerWidth)) { glideBy = Date.now() + d.ms + 900; alight(); return ready(); }
-  mark(); const u = unit() * barZ; pre = innerWidth; r.setProperty('--w', w / 100 + 'px'); r.setProperty(d.left ? '--pl' : '--pr', px + 'px'); fitCards(); const to = seats(); held = []; flip(d.ms); bars(-px, d.left, d.ms, u / (unit() * barZ)); together(to, d.n); clearTimeout(preT); preT = setTimeout(unpre, d.ms + 2000);
+  const w = innerWidth - px; if (zone(w)[0] !== zone(innerWidth)[0]) { glideBy = Date.now() + d.ms + 900; alight(); return ready(); }
+  mark(); const u = unit() * barZ, big = zone(w) !== zone(innerWidth); pre = innerWidth; let to;
+  const lay = () => { setZone(w); r.setProperty('--w', w / 100 + 'px'); r.setProperty(d.left ? '--pl' : '--pr', px + 'px'); fitCards(); to = seats(); held = []; bars(-px, d.left, d.ms, u / (unit() * barZ)); };
+  clearTimeout(preT); preT = setTimeout(unpre, d.ms + 2000);
+  if (big && document.startViewTransition && cardsNow().length) return morph(lay, () => together(to, d.n), d.ms);
+  lay(); flip(d.ms); together(to, d.n);
 }
-function leave() { const d = leaving; leaving = null; document.documentElement.style.setProperty('--bgx', -d.x / devicePixelRatio + 'px'); fitCards(); const to = seats(); held = []; flip(d.ms, d.left ? d.px : 0); bars(d.px, d.left, d.ms, spotU / (unit() * barZ)); together(to, d.n); board(d.ms + 80); }
+/* 배치가 통째로 바뀔 때(둘째 옆 칸을 열어 좁은 배치가 될 때)는 카드마다 옛 모습이 새 모습으로 녹아들며 새 자리로 간다.
+   전에는 옆 칸이 다 들어온 뒤에야 한꺼번에 바뀌었다 */
+let vt = null;
+const unmorph = () => { if (vt) { const t = vt; vt = null; t.skipTransition(); } };
+function morph(lay, fire, ms) {
+  unmorph(); const C = cardsNow(), root = document.documentElement, clear = () => C.forEach((c) => { c.style.viewTransitionName = ''; });
+  C.forEach((c, i) => { c.style.viewTransitionName = 'c' + i; }); root.style.setProperty('--vtd', ms + 'ms'); root.style.setProperty('--vte', SPRING); moving++; placeVideo();
+  let laid = 0; const t = vt = document.startViewTransition(() => { laid = 1; lay(); });
+  t.ready.then(() => { for (const a of document.getAnimations()) if (held && a.effect && String(a.effect.pseudoElement).startsWith('::view-transition')) { a.pause(); held.push(a); } fire(); },
+    () => { if (!laid) lay(); flip(ms); fire(); });   // 넘어가기를 못 했으면 전처럼 옮긴다
+  t.finished.finally(() => { clear(); if (vt === t) vt = null; if (!--moving) { mark(); seam(); placeVideo(); } });
+}
+function leave() { unmorph(); const d = leaving; leaving = null; document.documentElement.style.setProperty('--bgx', -d.x / devicePixelRatio + 'px'); fitCards(); const to = seats(); held = []; flip(d.ms, d.left ? d.px : 0); bars(d.px, d.left, d.ms, spotU / (unit() * barZ)); together(to, d.n); board(d.ms + 80); }
 function glide() {   // 그 밖에 폭이 바뀔 때
+  if (!pre) setZone(innerWidth);
   const r = document.documentElement.style; if (innerWidth >= parseFloat(r.getPropertyValue('--bgw')) - 2) r.setProperty('--bgx', '0px');   // 왼쪽 옆 칸이 나가며 화면이 넓어진 순간에도 그림이 제자리에 있게
   const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => tell({ op: 'slid' })));   // 새로 그렸으니 덮은 것을 걷어도 된다
   if (pre && innerWidth !== pre) { unpre(); spotW = innerWidth; fitCards(); alight(); return drawn(); }
@@ -154,7 +174,7 @@ function clock() {
 const COMFY = { weather: [10, 2], bm: [10, 3], cal: [10, 6], sto: [5, 2], ai: [5, 3], memo: [10, 6], res: [5, 2], th: [7, 2], rec: [5, 3], tm: [4, 2] };
 function fitCards() {
   barSize();
-  if (!S.set) return; const u = parseFloat(getComputedStyle(document.documentElement).fontSize), fixed = getComputedStyle($('#laybtn')).display === 'none', wide = !$('#grid').classList.contains('cu') && matchMedia('(min-aspect-ratio:21/10) and (min-width:1600px)').matches, low = Math.min(1, Math.max(.7, 11.2 / u)), p = P();
+  if (!S.set) return; const u = parseFloat(getComputedStyle(document.documentElement).fontSize), fixed = getComputedStyle($('#laybtn')).display === 'none', wide = !$('#grid').classList.contains('cu') && document.documentElement.classList.contains('wz'), low = Math.min(1, Math.max(.7, 11.2 / u)), p = P();
   for (const c of $$('.card')) {
     const k = c.dataset.card, q = COMFY[k]; if (!q || c.hidden) continue; const m = Math.min((p[k][3] - p[k][1]) / q[0], (p[k][2] - p[k][0]) / q[1]);
     const z = fixed || wide ? 1 : Math.round((m < 1 ? Math.max(low, m ** .65) : Math.min(1.2, m ** .5)) * 100) / 100;
