@@ -29,11 +29,11 @@ const run = (fn) => Promise.resolve().then(fn).catch(say);
 const EASE = 'cubic-bezier(.32,.72,0,1)', still = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const cardsNow = () => $$('#grid .card').filter((c) => !c.hidden);
 let moving = 0, spots = new Map(), spotY = 0, spotW = 0, glideBy = 0, press = null;
-const mark = () => { if (!moving) spotU = unit(), spots = new Map(cardsNow().map((c) => [c, c.getBoundingClientRect()])), spotY = scrollY, spotW = innerWidth; };
+const mark = () => { if (!moving) spotU = unit() * barZ, spots = new Map(cardsNow().map((c) => [c, c.getBoundingClientRect()])), spotY = scrollY, spotW = innerWidth; };
 /* 움직이는 동안에는 자리를 재지 않는다. 다 멎으면 영상 자리와 색인 이음새를 다시 맞춘다 */
 let held = null;   // 채비하는 동안 멈춰 둔 움직임. 새 배치를 다 그린 뒤에 옆 칸과 한꺼번에 떠난다
 const play = (el, keys, o) => { const a = el.animate(keys, o); if (held) { a.pause(); held.push(a); } return a; };
-const together = () => { const L = held; held = null; const off = () => { if (!L) return; L.forEach((a) => a.play()); tell({ op: 'slid' }); }; requestAnimationFrame(() => requestAnimationFrame(off)); };
+const together = (ms) => { const L = held; held = null; const off = () => { if (!L) return; L.forEach((a) => a.play()); tell({ op: 'slid' }); liftT = setTimeout(() => document.documentElement.classList.remove('lift'), ms * .65); }; requestAnimationFrame(() => requestAnimationFrame(off)); };
 async function move(list) { if (!list.length) return; moving++; placeVideo(); await Promise.allSettled(list.map(([el, from, o]) => play(el, [from, { opacity: 1, transform: 'none' }], { easing: EASE, fill: 'backwards', ...o }).finished)); if (!--moving) { mark(); seam(); placeVideo(); } }
 function reveal() {
   const r = document.documentElement; if (!r.classList.contains('boot')) return;
@@ -45,6 +45,15 @@ function reveal() {
 /* 옆 칸과 카드가 같은 곡선으로 함께 움직인다. app/HomeDesk.cs의 Motion.Ease와 같은 식이다 */
 const spring = (t, k = 8.5) => (1 - (1 + k * t) * Math.exp(-k * t)) / (1 - (1 + k) * Math.exp(-k)), SPRING = `linear(${Array.from({ length: 41 }, (_, i) => spring(i / 40).toFixed(4)).join(',')})`;
 const unit = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+/* 카드의 글자는 메인 화면의 폭에 맞추지만, 위쪽 메뉴와 색인, 옆 정보는 창 전체의 폭에 맞춘다. 옆 칸을 여닫아도 글자 크기가 그대로다 */
+let barZ = 1;
+function barSize() {
+  const r = document.documentElement.style, w = parseFloat(r.getPropertyValue('--bgw')), h = innerHeight, k = parseFloat(r.getPropertyValue('--k')) || 1; if (!w || !h) return;
+  const full = k * (zone(w).split(',')[1] === 'true' ? 14 : Math.min(26, Math.max(13, Math.min(.00755 * w, .0124 * h)))), set = (z) => { barZ = z; r.setProperty('--z', z.toFixed(4)); };
+  let z = Math.max(.8, Math.min(1.7, full / unit())); if (Math.abs(z - barZ) < .002) return; set(z);
+  const mid = (q) => { const b = $(q).getBoundingClientRect(); return b.top + b.height / 2; };
+  while (z > 1 && mid('.top .tools>:last-child') - mid('.top h1') > 8) set(z = Math.max(1, z - .04));   // 좁아서 두 줄이 되면 한 줄에 들어갈 만큼만 줄인다
+}
 function flip(ms, dx = 0) {
   const L = [];
   for (const [c, a] of spots) { const b = c.getBoundingClientRect(), z = +(c.style.zoom || 1); if (!a.width || !b.width || Math.abs(a.width - b.width) + Math.abs(a.left + dx - b.left) < 2) continue; const w = a.width / b.width, h = a.height / b.height;
@@ -55,13 +64,14 @@ function flip(ms, dx = 0) {
 /* 위쪽 막대의 바탕은 늘이고, 그 안의 것은 옮긴다. 폭이나 여백을 움직이면 매번 배치를 다시 셈해 프레임이 반으로 떨어진다 */
 function bars(px, left, ms, k) {
   const o = { duration: ms, easing: SPRING, fill: 'backwards' }, end = { transform: 'none' };
-  for (const [q, pseudo] of [['.top', '::before'], ['#sites', '::after']]) { const el = $(q), w = el.offsetWidth; if (w) { play(el, [{ transform: `scaleX(${(w - px) / w})` }, end], { ...o, pseudoElement: pseudo }); el.style.setProperty('--from', left ? '100%' : '0'); } }
-  for (const [q, at, goes] of [['.top h1', '0 50%', left], ['.top .tools', '100% 50%', !left], ['#sites .home', '0 50%', left], ['#sites .sts', '0 50%', left], ['.sta', '100% 50%', !left]]) { const el = $(q); if (!el) continue; const s = q.startsWith('.') ? k : 1; play(el, [{ transform: `translateX(${goes ? (left ? px : -px) : 0}px) scale(${s})`, transformOrigin: at }, { transform: 'none', transformOrigin: at }], o); }
+  for (const [q, pseudo] of [['.top', '::before'], ['#sites', '::after']]) { const el = $(q), w = el.getBoundingClientRect().width; if (w) { play(el, [{ transform: `scaleX(${(w - px) / w})` }, end], { ...o, pseudoElement: pseudo }); el.style.setProperty('--from', left ? '100%' : '0'); } }
+  for (const [q, at, goes] of [['.top h1', '0 50%', left], ['.top .tools', '100% 50%', !left], ['#sites .home', '0 50%', left], ['#sites .sts', '0 50%', left], ['.sta', '100% 50%', !left]]) { const el = $(q); if (!el) continue; const s = q.startsWith('.') ? k : 1; play(el, [{ transform: `translateX(${goes ? (left ? px : -px) / barZ : 0}px) scale(${s})`, transformOrigin: at }, { transform: 'none', transformOrigin: at }], o); }
 }
 const zone = (w, h = innerHeight) => [w <= 900, w <= 1199 || (w <= 1599 && w / h <= 1.3) || w / h <= 1.1, w >= 1600 && w / h >= 2.1].join();   // app.css에서 배치가 바뀌는 폭
-let pre = 0, leaving = null, spotU = 0, calmT;
-/* 움직이는 동안 카드를 그림 한 장씩으로 만들어 옮기고(글자를 매번 새로 그리지 않는다), 크기에 딸린 작은 효과는 멈춘다 */
-const settle = (ms) => { const c = document.documentElement.classList; c.add('sliding'); clearTimeout(calmT); calmT = setTimeout(() => c.remove('sliding'), ms); };
+let pre = 0, leaving = null, spotU = 0, calmT, liftT;
+/* 움직이는 동안 카드를 그림 한 장씩으로 만들어 옮기고(글자를 매번 새로 그리지 않는다), 크기에 딸린 작은 효과는 멈춘다.
+   그림(lift)은 아직 조금 움직이고 있을 때 글자로 되돌린다. 멎은 뒤에 되돌리면 글자가 한꺼번에 또렷해지며 깜빡여 보인다 */
+const settle = (ms) => { const c = document.documentElement.classList; c.add('sliding', 'lift'); clearTimeout(calmT); clearTimeout(liftT); calmT = setTimeout(() => c.remove('sliding', 'lift'), ms); };
 function unpre() { if (!pre) return; pre = 0; for (const k of ['--w', '--pl', '--pr']) document.documentElement.style.removeProperty(k); }
 /* 들어올 때: 창이 아직 넓은 동안 카드만 미리 비켜 선다. 옆 칸이 멎고 창이 좁아지면 덧댄 여백을 걷으므로 보이는 것은 그대로다 */
 function slide(d) {
@@ -70,15 +80,16 @@ function slide(d) {
   settle(d.ms + 500);
   if (!d.show) { leaving = { ...d, px, until: Date.now() + 700 }; if (Math.abs(innerWidth - spotW) > 40) leave(); return; }
   const w = innerWidth - px; if (zone(w) !== zone(innerWidth)) { glideBy = Date.now() + d.ms + 900; return ready(); }
-  mark(); const u = unit(); pre = innerWidth; r.setProperty('--w', w / 100 + 'px'); r.setProperty(d.left ? '--pl' : '--pr', px + 'px'); fitCards(); held = []; flip(d.ms); bars(-px, d.left, d.ms, u / unit()); together(); setTimeout(unpre, d.ms + 2000);
+  mark(); const u = unit() * barZ; pre = innerWidth; r.setProperty('--w', w / 100 + 'px'); r.setProperty(d.left ? '--pl' : '--pr', px + 'px'); fitCards(); held = []; flip(d.ms); bars(-px, d.left, d.ms, u / (unit() * barZ)); together(d.ms); setTimeout(unpre, d.ms + 2000);
 }
-function leave() { const d = leaving; leaving = null; fitCards(); held = []; flip(d.ms, d.left ? d.px : 0); bars(d.px, d.left, d.ms, spotU / unit()); together(); }
+function leave() { const d = leaving; leaving = null; document.documentElement.style.setProperty('--bgx', -d.x / devicePixelRatio + 'px'); fitCards(); held = []; flip(d.ms, d.left ? d.px : 0); bars(d.px, d.left, d.ms, spotU / (unit() * barZ)); together(d.ms); }
 function glide() {   // 그 밖에 폭이 바뀔 때
   const r = document.documentElement.style; if (innerWidth >= parseFloat(r.getPropertyValue('--bgw')) - 2) r.setProperty('--bgx', '0px');   // 왼쪽 옆 칸이 나가며 화면이 넓어진 순간에도 그림이 제자리에 있게
-  if (pre && innerWidth !== pre) { unpre(); spotW = innerWidth; fitCards(); return; }
+  const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => tell({ op: 'slid' })));   // 새로 그렸으니 덮은 것을 걷어도 된다
+  if (pre && innerWidth !== pre) { unpre(); spotW = innerWidth; fitCards(); return drawn(); }
   if (leaving && Date.now() < leaving.until) return leave();
   if (still() || Date.now() > glideBy || S.lay || document.hidden) return;
-  if (Math.abs(innerWidth - spotW) > 40) { glideBy = 0; flip(420); }
+  if (Math.abs(innerWidth - spotW) > 40) { glideBy = 0; flip(420); drawn(); }
 }
 let markT; addEventListener('resize', () => { glide(); clearTimeout(markT); markT = setTimeout(mark, 250); });
 addEventListener('pointerdown', (e) => { press = [e.clientX, e.clientY, Date.now()]; }, true); addEventListener('keydown', () => { press = null; }, true);
@@ -138,6 +149,7 @@ function clock() {
    이보다 작아지면 바로 줄고 커지면 조금씩 는다. 시계는 스스로 맞추고, 영상은 사이트가 그리므로 뺀다 */
 const COMFY = { weather: [10, 2], bm: [10, 3], cal: [10, 6], sto: [5, 2], ai: [5, 3], memo: [10, 6], res: [5, 2], th: [7, 2], rec: [5, 3], tm: [4, 2] };
 function fitCards() {
+  barSize();
   if (!S.set) return; const u = parseFloat(getComputedStyle(document.documentElement).fontSize), fixed = getComputedStyle($('#laybtn')).display === 'none', wide = !$('#grid').classList.contains('cu') && matchMedia('(min-aspect-ratio:21/10) and (min-width:1600px)').matches, low = Math.min(1, Math.max(.7, 11.2 / u)), p = P();
   for (const c of $$('.card')) {
     const k = c.dataset.card, q = COMFY[k]; if (!q || c.hidden) continue; const m = Math.min((p[k][3] - p[k][1]) / q[0], (p[k][2] - p[k][0]) / q[1]);
@@ -495,10 +507,10 @@ function exportNotes() {
 const PANES = [['threads', 'Threads', 'https://www.threads.com/'], ['gemini', 'Gemini', 'https://gemini.google.com/app'], ['claude', 'Claude', 'https://claude.ai/new'], ['chatgpt', 'ChatGPT', 'https://chatgpt.com/']], VIDS = [['youtube', 'YouTube', 'https://www.youtube.com/'], ['netflix', 'Netflix', 'https://www.netflix.com/browse']];
 const HOST = window.chrome && window.chrome.webview;
 const tell = (m) => { if (HOST) HOST.postMessage(m); };
-const pn = () => { const t = S.set.threads; return { ...t, side: t.side || 'right', width: t.width || 460, wide: t.wide || 900, broad: t.broad || 1618, open: Array.isArray(t.open) ? t.open : t.open === false ? [] : ['threads', 'gemini'], away: t.away || [], layout: t.layout || 'stack', layout2: t.layout2 || 'stack', cuts: t.cuts || [50, 50, 50, 50], shares: { threads: 55, gemini: 50, ...t.shares } }; };
+const pn = () => { const t = S.set.threads; return { ...t, side: t.side || 'right', lefts: Array.isArray(t.lefts) ? t.lefts : t.side === 'left' ? PANES.map((p) => p[0]) : [], left: t.left || [t.width || 460, t.wide || 900, t.broad || 1618, 50, 50], width: t.width || 460, wide: t.wide || 900, broad: t.broad || 1618, open: Array.isArray(t.open) ? t.open : t.open === false ? [] : ['threads', 'gemini'], away: t.away || [], layout: t.layout || 'stack', layout2: t.layout2 || 'stack', cuts: t.cuts || [50, 50, 50, 50], shares: { threads: 55, gemini: 50, ...t.shares } }; };
 /* change: 방금 고른 것. 창 프로그램이 화면에 들어가는지 보고, 안 되면 까닭을 알린 뒤 그대로 둔다. 정해진 배치는 창 프로그램이 돌려주어 그때 저장한다 */
-function pane(k, url, change) { const t = { ...pn(), ...change }, m = { op: 'threads', side: t.side, width: t.width, wide: t.wide, broad: t.broad, open: t.open, away: t.away, layout: t.layout, layout2: t.layout2, cuts: t.cuts, shares: t.shares, every: t.every ?? 600 }; if (change) m.ask = true; if (url) { m.pane = k; m.url = url; } tell(m); }
-if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), ...t }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } heard(d); if (d.spot) frame(d.spot); if (d.slide) slide(d.slide); if (d.span) { const r = document.documentElement.style; r.setProperty('--bgw', d.span.w / devicePixelRatio + 'px'); r.setProperty('--bgx', -d.span.x / devicePixelRatio + 'px'); } if (d.bye && !still()) document.body.animate({ opacity: [1, 0], transform: ['none', 'scale(.96)'] }, { duration: 200, easing: 'ease-in', fill: 'forwards' }); if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
+function pane(k, url, change) { const t = { ...pn(), ...change }, m = { op: 'threads', side: t.side, lefts: t.lefts, left: t.left, width: t.width, wide: t.wide, broad: t.broad, open: t.open, away: t.away, layout: t.layout, layout2: t.layout2, cuts: t.cuts, shares: t.shares, every: t.every ?? 600 }; if (change) m.ask = true; if (url) { m.pane = k; m.url = url; } tell(m); }
+if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), ...t }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } heard(d); if (d.spot) frame(d.spot); if (d.slide) slide(d.slide); if (d.span) { const r = document.documentElement.style; r.setProperty('--bgw', d.span.w / devicePixelRatio + 'px'); r.setProperty('--bgx', -d.span.x / devicePixelRatio + 'px'); barSize(); } if (d.bye && !still()) document.body.animate({ opacity: [1, 0], transform: ['none', 'scale(.96)'] }, { duration: 200, easing: 'ease-in', fill: 'forwards' }); if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
 /* 아래 막대: 전체 화면이라 Windows 작업 표시줄이 가려질 때만 나온다 */
 /* 막대를 Windows 작업 표시줄이 있던 높이에 맞춘다. 그러면 다른 프로그램을 최대화해도 막대가 그대로 보인다 */
 const strip = () => { const h = screen.height - screen.availHeight; document.documentElement.style.setProperty('--strip', h >= 40 && h <= 110 ? `${h - 10}px` : '2.7rem'); };
@@ -551,7 +563,7 @@ const label = (x) => (x.name && (!x.home || x.home === x.place) ? x.name : x.tit
 function drawSites() {
   const el = $('#sites'), t = site(S.at), starred = t && S.marks.some((m) => m.url === t.now), dark = document.documentElement.dataset.theme === 'dark'; el.hidden = !S.sites.length;
   el.innerHTML = `<button class="st home" data-act="site" data-id="" aria-pressed="${!t}">메인 화면</button><div class="sts">${S.sites.map((x) => { const n = esc(label(x)); return `<div class="st${x === t ? ' on' : ''}"><button class="el" data-act="site" data-id="${x.id}" aria-pressed="${x === t}" title="${n}">${n}</button><button class="x" data-act="site-end" data-id="${x.id}" title="닫기" aria-label="${n} 닫기">×</button></div>`; }).join('')}</div>`
-    + (t ? `<div class="sta"><span class="el">${esc(t.place)}</span><button class="b" data-act="site-do" data-k="back" title="뒤로" aria-label="뒤로"${t.back ? '' : ' disabled'}>←</button><button class="b" data-act="site-do" data-k="reload" title="새로고침" aria-label="새로고침">↻</button><button class="b${starred ? ' star' : ''}" data-act="mark-star"${/^https?:/.test(t.now || '') ? '' : ' hidden'} title="${starred ? '사이트 즐겨찾기에서 빼기' : '사이트 즐겨찾기에 넣기'}" aria-pressed="${!!starred}">${starred ? '★' : '☆'}</button><button class="b${PN.off ? '' : ' on'}" data-act="pn-toggle" aria-pressed="${!PN.off}" title="왼쪽의 정보와 즐겨찾기">옆 정보</button>${dark ? `<button class="b" data-act="deep" data-k="${S.set.deep ? 0 : 1}" title="사이트의 밝기">${S.set.deep ? '원래 색' : '어둡게'}</button>` : ''}<button class="b" data-act="site-do" data-k="window">단독 창</button><button class="b" data-act="site-do" data-k="browser">브라우저</button></div>` : '');
+    + (t ? `<div class="sta"><span class="el">${esc(t.place)}</span><button class="b" data-act="site-do" data-k="back" title="뒤로" aria-label="뒤로"${t.back ? '' : ' disabled'}>←</button><button class="b" data-act="site-do" data-k="reload" title="새로고침" aria-label="새로고침">↻</button><button class="b${starred ? ' star' : ''}" data-act="mark-star"${/^https?:/.test(t.now || '') ? '' : ' hidden'} title="${starred ? '사이트 즐겨찾기에서 빼기' : '사이트 즐겨찾기에 넣기'}" aria-pressed="${!!starred}">${starred ? '★' : '☆'}</button><button class="b${PN.off ? '' : ' on'}" data-act="pn-toggle" aria-pressed="${!PN.off}" title="오른쪽의 정보와 즐겨찾기">옆 정보</button>${dark ? `<button class="b" data-act="deep" data-k="${S.set.deep ? 0 : 1}" title="사이트의 밝기">${S.set.deep ? '원래 색' : '어둡게'}</button>` : ''}<button class="b" data-act="site-do" data-k="window">단독 창</button><button class="b" data-act="site-do" data-k="browser">브라우저</button></div>` : '');
   const on = $('.st.on', el); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -680,13 +692,14 @@ const setFrame = (w, at) => tell({ op: 'spot', width: w, left: at === 'l' ? 0 : 
 $('#frame').addEventListener('input', (e) => { const w = +e.target.value, a = side3(S.spot), i = $('.frm i'); $('#fr-n').textContent = w + '%'; Object.assign(i.style, { width: w + '%', left: (a === 'l' ? 0 : a === 'r' ? 100 - w : (100 - w) / 2) + '%' }); });
 $('#frame').addEventListener('change', (e) => setFrame(+e.target.value, S.spot.width > 99 ? 'c' : side3(S.spot)));
 /* 배치 고르기: 위쪽 단추 옆과 설정에 같은 것이 나온다 */
+const seat = (p, k) => p.away.includes(k) ? 'w' : p.lefts.includes(k) ? 'l' : 'r';
 function arrange() {
   const p = pn(), line = (n, c) => `<div class="sl"><div><b>${n}</b></div>${c}</div>`;
-  return line('옆 칸 배치', chips('th-lay', STACK, p.layout)) + line('새 창 배치', chips('th-lay2', STACK, p.layout2)) + PANES.map(([k, n]) => line(n, chips('th-to', [[k + ':0', '옆 칸'], [k + ':1', '새 창']], k + (p.away.includes(k) ? ':1' : ':0')))).join('')
-    + '<div class="sl"><div><b>한꺼번에</b></div><div class="chips"><button type="button" data-act="th-all" data-k="0">모두 옆 칸으로</button><button type="button" data-act="th-all" data-k="1">모두 새 창으로</button></div></div><p class="mini">2열은 셋이나 넷이면 밭 전(田) 자로, 나란히는 한 줄로 놓입니다. 새 창은 다른 모니터로 끌어다 두면 그 자리를 기억합니다.</p>';
+  return line('옆 칸 배치', chips('th-lay', STACK, p.layout)) + line('새 창 배치', chips('th-lay2', STACK, p.layout2)) + PANES.map(([k, n]) => line(n, chips('th-to', [[k + ':l', '왼쪽'], [k + ':r', '오른쪽'], [k + ':w', '새 창']], k + ':' + seat(p, k)))).join('')
+    + '<div class="sl"><div><b>한꺼번에</b></div><div class="chips"><button type="button" data-act="th-all" data-k="l">왼쪽</button><button type="button" data-act="th-all" data-k="r">오른쪽</button><button type="button" data-act="th-all" data-k="w">새 창</button></div></div><p class="mini">도구마다 정한 쪽에 열립니다. 창이 좁아 양쪽을 함께 둘 수 없으면 오른쪽에 모입니다. 2열은 셋이나 넷이면 밭 전(田) 자로, 나란히는 한 줄로 놓입니다. 새 창은 다른 모니터로 끌어다 두면 그 자리를 기억합니다.</p>';
 }
 function threads() {
-  const p = pn(), side = p.side, shown = HOST ? p.open : []; $('#panes').innerHTML = PANES.map(([k, n]) => { const on = shown.includes(k); return `<button data-act="pane" data-k="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${n} ${on ? '닫기' : HOST && p.away.includes(k) ? '새 창에 열기' : '옆에 열기'}">${n}</button>`; }).join('') + (HOST ? `<button data-act="bots" id="botbtn" aria-expanded="${!$('#bots').hidden}" title="위아래, 2열, 나란히, 새 창 고르기">배치 ▾</button>` : '');
+  const p = pn(), side = HOST ? p.lefts.includes('threads') ? 'left' : 'right' : p.side, shown = HOST ? p.open : []; $('#panes').innerHTML = PANES.map(([k, n]) => { const on = shown.includes(k); return `<button data-act="pane" data-k="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${n} ${on ? '닫기' : !HOST ? '옆에 열기' : { w: '새 창에 열기', l: '왼쪽에 열기', r: '오른쪽에 열기' }[seat(p, k)]}">${n}</button>`; }).join('') + (HOST ? `<button data-act="bots" id="botbtn" aria-expanded="${!$('#bots').hidden}" title="위아래, 2열, 나란히, 새 창 고르기">배치 ▾</button>` : '');
   if (HOST) { $('#bots').innerHTML = arrange(); $$('.thl', dlg).forEach((x) => { x.innerHTML = arrange(); }); } $('#th-side').innerHTML = [['left', '왼쪽'], ['right', '오른쪽']].map(([k, n]) => `<button data-act="th-side" data-k="${k}" class="${k === side ? 'on' : ''}" aria-pressed="${k === side}">${n}</button>`).join('');
   const t = S.set.threads, row = (L, k) => L.map((w, i) => `<span><button class="el" data-act="th-go" data-k="${k}" data-i="${i}">${k === 'accounts' ? '@' : ''}${esc(w)}</button><button data-act="th-drop" data-k="${k}" data-i="${i}" aria-label="${esc(w)} 빼기">×</button></span>`).join('') || '<small class="mini">없음</small>';
   if (HOST) $('#th-open').textContent = shown.includes('threads') ? '닫기' : '열기';
@@ -700,7 +713,7 @@ const named = () => { $('#me').textContent = document.title = me(); tell({ op: '
 const rename = () => sheet('이름 바꾸기', field('화면 왼쪽 위와 창 제목에 나올 이름', `<input name="name" value="${esc(me())}" maxlength="30" autofocus>`) + (MAC ? '' : '<p>바탕화면 바로가기의 이름은 그대로입니다. 바로가기는 F2로 바꿔도 잘 열립니다.</p>'), SAVE, async () => { S.set = await api('settings', { name: val('name') }); named(); drawPC(); dlg.close(); });
 
 /* ── 설정 ── */
-const NEED = '2.16.0';   // 이 화면이 필요로 하는 창 프로그램의 판. app/HomeDesk.cs를 고치면 함께 올린다
+const NEED = '2.17.0';   // 이 화면이 필요로 하는 창 프로그램의 판. app/HomeDesk.cs를 고치면 함께 올린다
 const DEPTH = [['flat', '없음'], ['soft', '은은하게'], ['float', '떠 있는 느낌'], ['slab', '두께가 있는 판'], ['puffy', '도톰한 양각']];
 const depth = () => { document.documentElement.dataset.depth = S.set.depth; };
 const chips = (act, L, v) => `<div class="chips">${L.map(([k, n]) => `<button type="button" data-act="${act}" data-k="${k}" class="${k === v ? 'on' : ''}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>`;
@@ -718,7 +731,7 @@ async function settings(to) {
 <h3 id="cals">구글 캘린더</h3>${s.calendars.map((c) => `<div class="crow"><input type="color" name="color" data-cal="${c.id}" value="${esc(c.color)}" aria-label="색"><input name="name" data-cal="${c.id}" value="${esc(c.name)}" aria-label="이름"><label class="ck"><input type="checkbox" name="on" data-cal="${c.id}"${c.on ? ' checked' : ''}>표시</label><button type="button" class="b red" data-act="cal-drop" data-id="${c.id}">연결 끊기</button></div>${(S.calStatus.find((x) => x.id === c.id) || {}).error ? `<p class="err">${esc(S.calStatus.find((x) => x.id === c.id).error)}</p>` : ''}`).join('')}
 <details${s.calendars.length ? '' : ' open'}><summary>캘린더 연결하기</summary><p>${PC} 브라우저에서 구글 캘린더 → 설정 → 왼쪽의 내 캘린더 이름 → <b>캘린더 통합</b> → <b>iCal 형식의 비공개 주소</b>를 복사해 붙여넣으세요. 비밀번호처럼 다루며, ${MAC ? '이 Mac에서 내 계정만 읽을 수 있는 폴더에 저장합니다' : '이 PC에만 암호화해 저장합니다'}.</p><div class="fs"><input type="color" name="ccolor" value="#1f4fc4" aria-label="색">${field('이름', '<input name="cname" placeholder="예: 업무">')}<label class="f" style="flex:2"><span>비공개 주소</span><input name="curl" type="password" autocomplete="off" placeholder="https://calendar.google.com/…/basic.ics"></label><button type="button" class="b dark" data-act="cal-save">연결</button></div></details>`,
     bell: line('일정 시작 전에', '종일 일정은 알리지 않습니다', chips('ev-lead', [[-1, '안 함'], [0, '정각'], [5, '5분'], [10, '10분'], [30, '30분'], [60, '1시간']].map(([k, n]) => [String(k), n]), String(s.remind.event))) + line('AI 한도', '절반 넘게 쓴 한도가 새로 채워졌을 때와 20% 아래로 떨어졌을 때 알립니다. 자동으로 읽는 값에만 됩니다', chips('ai-tell', [['1', '알림'], ['0', '안 함']], s.remind.ai ? '1' : '0')) + '<p>메모에 정한 시각도 여기서 함께 알립니다. 알림은 이 프로그램이 켜져 있을 때만 뜹니다.</p>',
-    side: line('붙이는 쪽', 'Threads와 AI는 위쪽 단추로 켜고 끕니다', chips('th-side', [['left', '왼쪽'], ['right', '오른쪽']], pn().side)) + line('Threads 새로 고침', '글을 읽거나 쓰는 중이면 건너뜁니다', `<select name="every" aria-label="Threads 새로 고침">${[[10, '10초마다'], [30, '30초마다'], [60, '1분마다'], [300, '5분마다'], [600, '10분마다'], [0, '안 함']].map(([k, n]) => `<option value="${k}"${k === (pn().every ?? 600) ? ' selected' : ''}>${n}</option>`).join('')}</select>`) + (HOST ? `<div class="thl">${arrange()}</div>` : ''),
+    side: (HOST ? '' : line('붙이는 쪽', 'Threads와 AI는 위쪽 단추로 켜고 끕니다', chips('th-side', [['left', '왼쪽'], ['right', '오른쪽']], pn().side))) + line('Threads 새로 고침', '글을 읽거나 쓰는 중이면 건너뜁니다', `<select name="every" aria-label="Threads 새로 고침">${[[10, '10초마다'], [30, '30초마다'], [60, '1분마다'], [300, '5분마다'], [600, '10분마다'], [0, '안 함']].map(([k, n]) => `<option value="${k}"${k === (pn().every ?? 600) ? ' selected' : ''}>${n}</option>`).join('')}</select>`) + (HOST ? `<div class="thl">${arrange()}</div>` : ''),
     ai: line('Claude', claudeInfo.band ? 'handoff-band에서 ' + ago(claudeInfo.band) + '에 받음' : 'handoff-band가 값을 넘기면 자동으로 나옵니다', '<button type="button" class="b" data-act="ai" data-k="claude">직접 입력</button>')
       + (claudeInfo.linked ? line('터미널 Claude Code', '연결되어 있습니다', '<button type="button" class="b" data-act="claude-link">연결 끊기</button>') : claudeInfo.installed ? line('터미널 Claude Code', '상태줄에 기록 기능을 덧붙입니다. 쓰던 상태줄은 그대로 나옵니다', '<button type="button" class="b" data-act="claude-link" data-on="1">연결</button>') : '')
       + line('ChatGPT', 'Codex가 있으면 4분마다 읽습니다', '<button type="button" class="b" data-act="ai" data-k="chatgpt">직접 입력</button>') + line('Gemini', 'agy가 있으면 10분마다 읽습니다', '<button type="button" class="b" data-act="ai" data-k="gemini">직접 입력</button>'),
@@ -900,13 +913,13 @@ const ACT = {
   'note-pick': (d) => pickNote(d.id), 'note-new': async () => { await flushNote(); if (S.tag === '휴지통') S.tag = '전체'; S.draft = true; S.note = null; viewNote(true); memos(); V('title').focus(); },
   'view-trash': async () => { if (S.draft) { pend = null; S.draft = false; return memos(); } const id = S.note; await note({ op: 'trash', id }); toast('휴지통으로 옮겼습니다'); }, 'view-check': () => { const t = V('body'); t.value = t.value.replace(/\n?$/, t.value ? '\n- [ ] ' : '- [ ] '); t.focus(); t.selectionStart = t.value.length; viewChecks(); touchNote(); }, 'note-trash': async () => { dirty = null; const id = dlg.dataset.id; dlg.close(); await note({ op: 'trash', id }); toast('휴지통으로 옮겼습니다'); }, 'note-back': (d) => note({ op: 'restore', id: d.id }),
   'note-erase': (d) => { if (confirm('이 메모를 완전히 삭제할까요? 되돌릴 수 없습니다.')) return note({ op: 'erase', id: d.id }); }, 'note-empty': () => { if (confirm('휴지통을 비울까요? 되돌릴 수 없습니다.')) return note({ op: 'empty' }); }, 'note-check': () => { const t = $('[name=text]', dlg); t.value = t.value.replace(/\n?$/, t.value ? '\n- [ ] ' : '- [ ] '); t.focus(); t.selectionStart = t.value.length; checks(); }, 'notes-out': exportNotes,
-  'th-side': async (d) => { await saveThreads({ ...pn(), side: d.k }); $$('[data-act=th-side]', dlg).forEach((b) => b.classList.toggle('on', b.dataset.k === d.k)); if (HOST) pane(); else if (S.th) await api('dock', { side: d.k, pane: S.th }); },
+  'th-side': async (d) => { if (HOST) return ACT['th-to']({ k: 'threads:' + d.k[0] }); await saveThreads({ ...pn(), side: d.k }); $$('[data-act=th-side]', dlg).forEach((b) => b.classList.toggle('on', b.dataset.k === d.k)); if (S.th) await api('dock', { side: d.k, pane: S.th }); },
   'th-open': () => showPane('threads'), pane: (d) => showPane(d.k), 'th-go': (d) => { const w = S.set.threads[d.k][d.i]; popup(d.k === 'accounts' ? 'https://www.threads.com/@' + encodeURIComponent(w) : 'https://www.threads.com/search?q=' + encodeURIComponent(w)); }, 'th-drop': (d) => saveThreads({ ...S.set.threads, [d.k]: S.set.threads[d.k].filter((_, i) => i !== +d.i) }),
   full: () => { hidePops(); tell({ op: 'full', on: !S.full }); }, quit: async () => { await flushNote(); tell({ op: 'close-app' }); },
   frame: () => { const o = $('#frame').hidden; hidePops(); if (o) tell({ op: 'spot' }); $('#frame').hidden = !o; $('#framebtn').setAttribute('aria-expanded', o); }, 'frame-set': (d) => { const w = +d.w || S.spot.width; setFrame(w, d.at || (S.spot.width > 99 ? 'c' : side3(S.spot))); }, 'frame-lock': () => tell({ op: 'spot', lock: !S.spot.locked }),
   bots: () => { const o = $('#bots').hidden; hidePops(); $('#bots').hidden = !o; $('#botbtn').setAttribute('aria-expanded', o); },
-  'th-lay': (d) => pane('', '', { layout: d.k }), 'th-lay2': (d) => pane('', '', { layout2: d.k }), 'th-all': (d) => pane('', '', { away: d.k === '1' ? PANES.map((p) => p[0]) : [] }),
-  'th-to': (d) => { const [k, on] = d.k.split(':'), a = pn().away.filter((x) => x !== k); pane('', '', { away: on === '1' ? [...a, k] : a }); },
+  'th-lay': (d) => pane('', '', { layout: d.k }), 'th-lay2': (d) => pane('', '', { layout2: d.k }), 'th-all': (d) => { const all = PANES.map((p) => p[0]); pane('', '', d.k === 'w' ? { away: all } : { away: [], lefts: d.k === 'l' ? all : [] }); },
+  'th-to': (d) => { const [k, to] = d.k.split(':'), p = pn(), not = (L) => L.filter((x) => x !== k); pane('', '', to === 'w' ? { away: [...not(p.away), k] } : { away: not(p.away), lefts: to === 'l' ? [...not(p.lefts), k] : not(p.lefts) }); },
   power: () => { const o = $('#power').hidden; hidePops(); $('#power').hidden = !o; $('#tk-power').setAttribute('aria-expanded', o); },
   shell: async (d) => { const ask = { restart: 'PC를 다시 시작할까요?', shutdown: 'PC를 종료할까요?' }[d.k]; if (ask && !confirm(ask + ' 저장하지 않은 문서가 있는지 먼저 확인해 주세요.')) return; if (['sleep', 'restart', 'shutdown'].includes(d.k)) await flushNote(); tell({ op: 'shell', name: d.k }); },
   win: (d) => tell({ op: 'win', id: d.id, end: !!d.end }),

@@ -160,7 +160,9 @@ def set_settings(q):
             s["remind"] = {"event": int(num(r.get("event", 10), -1, 120)), "ai": bool(r.get("ai"))}
         if "threads" in q:
             t = q["threads"]
-            s["threads"] = {"side": "left" if t.get("side") == "left" else "right", "width": int(num(t.get("width", 460), 320, 900)), "wide": int(num(t.get("wide", 900), 806, 2400)), "broad": int(num(t.get("broad", 1618), 806, 3600)),
+            own = (t.get("left") or []) + [460, 900, 1618, 50, 50][len(t.get("left") or []):]
+            s["threads"] = {"side": "left" if t.get("side") == "left" else "right", "lefts": [k for k in SIDE if k in (t["lefts"] if isinstance(t.get("lefts"), list) else SIDE if t.get("side") == "left" else [])],
+                            "left": [int(num(v, a, b)) for v, (a, b) in zip(own, ((320, 900), (806, 2400), (806, 3600), (10, 90), (10, 90)))], "width": int(num(t.get("width", 460), 320, 900)), "wide": int(num(t.get("wide", 900), 806, 2400)), "broad": int(num(t.get("broad", 1618), 806, 3600)),
                             "open": [k for k in SIDE if k in (t.get("open") or [])], "away": [k for k in SIDE if k in (t.get("away") or [])],
                             **{k: t[k] if t.get(k) in ("stack", "grid", "row") else "stack" for k in ("layout", "layout2")},
                             "cuts": [int(num(x, 10, 90)) for x in (t.get("cuts") or [50] * 4)[:4]],

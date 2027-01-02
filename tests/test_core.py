@@ -581,6 +581,10 @@ class Dock(unittest.TestCase):
         s = server.set_settings({"threads": {"open": ["gemini", "이상한값"], "shares": {"threads": 40}, "width": 500}})["threads"]
         self.assertEqual((s["open"], s["shares"], s["width"]), (["gemini"], {"threads": 40, "gemini": 50, "claude": 50, "chatgpt": 50}, 500))
         self.assertEqual((s["away"], s["layout"], s["layout2"], s["wide"], s["cuts"]), ([], "stack", "stack", 900, [50, 50, 50, 50]))
+        self.assertEqual((s["lefts"], s["left"]), ([], [460, 900, 1618, 50, 50]))
+        self.assertEqual(server.set_settings({"threads": {"side": "left"}})["threads"]["lefts"], list(server.SIDE))   # 2.16까지는 모두 한쪽이었다
+        s = server.set_settings({"threads": {"side": "left", "lefts": ["claude", "이상한값"], "left": [800, 900]}})["threads"]
+        self.assertEqual((s["lefts"], s["left"]), (["claude"], [800, 900, 1618, 50, 50]))
         s = server.set_settings({"threads": {"bot": "claude", "open": ["chatgpt", "threads", "gemini", "claude"], "away": ["claude", "이상한값"], "layout": "row", "layout2": "이상한값", "wide": 1200, "broad": 1700, "cuts": [40, 60, 50, 50]}})["threads"]
         self.assertEqual((s["open"], s["away"], s["layout"], s["layout2"], s["wide"], s["broad"], s["cuts"]), (["threads", "gemini", "claude", "chatgpt"], ["claude"], "row", "stack", 1200, 1700, [40, 60, 50, 50]))
         self.assertNotIn("bot", s)
