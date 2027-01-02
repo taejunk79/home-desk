@@ -22,10 +22,13 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: AssemblyTitle("Home Desk")]
 [assembly: AssemblyProduct("Home Desk")]
-[assembly: AssemblyVersion("2.17.0.0")]
+[assembly: AssemblyVersion("2.18.0.0")]
 
 static class Native
 {
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr r, IntPtr g, uint f);
+    /// <summary>밀린 그리기를 바로 끝낸다. 옮기는 동안 미뤄 두면 윗줄의 글자가 번져 보인다.</summary>
+    public static void Paint(Control c) { RedrawWindow(c.Handle, IntPtr.Zero, IntPtr.Zero, 0x180); }
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
@@ -61,6 +64,7 @@ public static class Motion
 {
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint n, out bool on, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    public static void Wait() { DwmFlush(); }   // 방금 바꾼 것이 모니터에 나올 때까지
 
     public static bool On
     {
@@ -68,7 +72,7 @@ public static class Motion
     }
 
     /// <summary>스프링처럼 천천히 떠나 길게 멎는다. web/app.js의 SPRING과 같은 곡선이라 카드와 옆 칸이 한 몸으로 움직인다.</summary>
-    public static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); const double k = 8.5; return (1 - (1 + k * t) * Math.Exp(-k * t)) / (1 - (1 + k) * Math.Exp(-k)); }
+    public static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); const double k = 6.5; return (1 - (1 + k * t) * Math.Exp(-k * t)) / (1 - (1 + k) * Math.Exp(-k)); }
 
     /// <summary>ms 동안 step에 0에서 1까지를 넘긴다. 돌려준 것을 부르면 그 자리에서 멈춘다(done은 부르지 않는다).</summary>
     public static Action Run(int ms, Action<double> step, Action done)
@@ -776,6 +780,48 @@ public class SideForm : Form
     }
 }
 
+/// <summary>화면의 한 부분을 그대로 베껴 그 위에 덮어 두는 얇은 막. 창 안에 그림을 놓으면 그림보다 자리가 먼저 나타나 예전 것이 비치므로, 그림과 함께 한 번에 나타나는 창을 쓴다.</summary>
+public class Film : Form
+{
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr to, ref Point at, ref Size size, IntPtr from, ref Point origin, int key, ref int blend, int flags);
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr to, IntPtr at, IntPtr size, IntPtr from, IntPtr origin, int key, ref int blend, int flags);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint what);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int fx, int fy, int op);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+
+    public Film(Form on, Rectangle r, Region open)
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = r;
+        Region = open;
+        Owner = on;
+        IntPtr screen = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(screen), bmp = CreateCompatibleBitmap(screen, r.Width, r.Height), old = SelectObject(mem, bmp);
+        try
+        {
+            if (!BitBlt(mem, 0, 0, r.Width, r.Height, screen, r.X, r.Y, 0xCC0020)) throw new System.ComponentModel.Win32Exception();
+            Point at = r.Location, zero = Point.Empty;
+            Size size = r.Size;
+            int full = 255 << 16;
+            if (!UpdateLayeredWindow(Handle, screen, ref at, ref size, mem, ref zero, 0, ref full, 2)) throw new System.ComponentModel.Win32Exception();
+        }
+        catch (Exception) { Dispose(); throw; }
+        finally { SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen); }
+        SetWindowPos(Handle, GetWindow(on.Handle, 3), 0, 0, 0, 0, 0x53);   // 본창 바로 위에, 차례를 빼앗지 않고 보인다
+    }
+    public void Fade(double a) { int b = (int)(255 * Math.Max(0, Math.Min(1, a))) << 16; if (!IsDisposed) UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, ref b, 2); }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { CreateParams c = base.CreateParams; c.ExStyle |= 0x80000 | 0x20 | 0x8000000 | 0x80; return c; } }   // 누르는 것은 아래로 지나간다
+}
+
 /// <summary>본창의 왼쪽이나 오른쪽에 붙는 옆 칸 하나. 폭은 화면 배율을 뺀 값으로, 차례로 한 줄에 하나, 둘, 셋 이상일 때.</summary>
 public class Lane
 {
@@ -1174,13 +1220,12 @@ public class DeskForm : Form
     bool ready;       // 켤 때 한꺼번에 여는 칸은 밀어 넣지 않는다
     Action land;      // 옆 칸이 움직이는 동안에만 있다. 부르면 바로 끝자리에 놓는다
     Action go;        // 화면이 카드를 옮길 채비를 마치면 부른다. 둘이 같은 때에 떠난다
-    bool outgoing;
     void Land() { Action a = land; land = null; go = null; if (a != null) a(); }
 
     void Later(Site x)
     {
         System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
-        t.Interval = 650;
+        t.Interval = 750;
         t.Tick += delegate { t.Dispose(); if (!closed && x.Open && x.View == null && env != null) Load2(x); };
         t.Start();
     }
@@ -1194,7 +1239,7 @@ public class DeskForm : Form
         Send("span", d);
     }
 
-    PictureBox still;   // 메인 화면의 방금 모습
+    Film still;   // 메인 화면의 방금 모습
 
     /// <summary>메인 화면의 왼쪽 끝이 옮겨지면 페이지가 새로 그려지기까지 내용이 옆으로 튄다. 그동안 방금 모습으로 덮는다.</summary>
     void Freeze(Rectangle r)
@@ -1203,14 +1248,9 @@ public class DeskForm : Form
         if (r.Width < 1 || r.Height < 1) return;
         try
         {
-            Bitmap b = new Bitmap(r.Width, r.Height);
-            using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(PointToScreen(r.Location), Point.Empty, r.Size);
-            PictureBox p = still = new PictureBox();
-            p.Image = b;
-            p.Bounds = r;
-            Controls.Add(p);
-            p.BringToFront();
-            p.Update();
+            Region open = new Region(new Rectangle(Point.Empty, r.Size));
+            foreach (Site x in Over()) if (x.Box.Visible && x.Box.Parent == this) { Rectangle hole = x.Box.Bounds; hole.Offset(-r.X, -r.Y); open.Exclude(hole); }   // 재생 중인 영상이 멈춰 보이지 않게
+            Film p = still = new Film(this, RectangleToScreen(r), open);
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
             t.Interval = 1100;   // 답이 없어도 여기까지만 덮는다
             t.Tick += delegate { t.Dispose(); if (still == p) Thaw(); };
@@ -1220,23 +1260,65 @@ public class DeskForm : Form
     }
 
     /// <summary>다 그렸다는 답이 와도 모니터에 나오기까지 몇 장면이 더 걸린다. 멎은 화면이라 더 덮어도 표가 나지 않는다.</summary>
-    void Later(PictureBox p)
+    void Later(Film p)
     {
         if (p == null) return;
         System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
         t.Interval = 150;
-        t.Tick += delegate { t.Dispose(); if (still == p) Thaw(); };
+        t.Tick += delegate { t.Dispose(); if (still == p) Thaw(true); };
         t.Start();
     }
 
-    void Thaw()
+    void Thaw(bool fade = false)
     {
         if (still == null) return;
-        PictureBox p = still;
+        Film p = still;
         still = null;
-        Controls.Remove(p);
-        if (p.Image != null) p.Image.Dispose();
-        p.Dispose();
+        if (fade) Motion.Run(190, delegate(double a) { p.Fade(a < .3 ? 1 : (1 - a) / .7); }, p.Dispose); else p.Dispose();   // 밑의 화면이 모니터에 나올 때까지 몇 장면은 그대로 덮어 둔다
+    }
+
+    /// <summary>화면 위에 얹은 사이트나 영상 하나를 옆 칸과 함께 옮긴다. 크기도 함께 바꾸어 가므로 가운데에 놓인 내용이 한 번에 튀지 않는다.</summary>
+    class Ride
+    {
+        public Site Who;
+        public Rectangle From, To;
+        public void Start() { From = Who.Box.Bounds; }   // 안쪽 화면은 틀에 꽉 차게 붙어 있어 함께 커지고 줄어든다
+        static int Mid(int a, int b, double t) { return a + (int)Math.Round((b - a) * t); }
+        public void At(double t)
+        {
+            int x = Mid(From.Left, To.Left, t), y = Mid(From.Top, To.Top, t);
+            Who.Box.SetBounds(x, y, Mid(From.Right, To.Right, t) - x, Mid(From.Bottom, To.Bottom, t) - y);
+        }
+    }
+    readonly List<Ride> rides = new List<Ride>();
+    int slideN;
+    System.Collections.IList seats;   // 화면이 미리 알려 준, 움직임이 끝났을 때의 자리
+
+    /// <summary>자리를 받은 것은 함께 옮기고, 받지 못한 카드는 움직이는 동안 감춘다.</summary>
+    void Board(Rectangle goal)
+    {
+        foreach (object o in seats ?? new object[0])
+        {
+            Dictionary<string, object> s = o as Dictionary<string, object>;
+            object v;
+            int[] n = new int[4];
+            bool good = s != null;
+            for (int i = 0; i < 4 && good; i++) if (good = s.TryGetValue("xywh".Substring(i, 1), out v) && v is int) n[i] = (int)v;
+            if (!good || !s.TryGetValue("id", out v) || !(v is string)) continue;
+            Web w = null;
+            Site who = null;
+            if ((string)v == "vid") { foreach (Site x in Videos) if (x.Box.Visible) who = x; }
+            else if (webs.TryGetValue((string)v, out w)) who = w;
+            if (who == null || !who.Box.Visible || who.Box.Parent != this) continue;
+            Ride r = new Ride();
+            r.Who = who;
+            r.To = new Rectangle(Desk.Left + n[0], Desk.Top + n[1], n[2], n[3]);
+            Rectangle end = new Rectangle(r.To.X - goal.X, r.To.Y - goal.Y, n[2], n[3]);
+            if (w != null) w.Area = end; else area = end;
+            r.Start();
+            rides.Add(r);
+        }
+        foreach (Site v in Over()) if ((!(v is Web) || v.Id == "card") && !rides.Exists(delegate(Ride r) { return r.Who == v; })) v.Box.Visible = false;
     }
 
     /// <summary>옆 칸을 창 끝에서 밀어 넣거나 밀어낸다. 그동안 나머지 자리는 그대로 두어 매번 다시 그리지 않게 한다.</summary>
@@ -1248,26 +1330,28 @@ public class DeskForm : Form
         Rectangle at = side.Bounds, rest = Rest(l);
         int full = l.Full, gone = left ? -full : ClientSize.Width + grip.Width, from = show ? gone : at.X, to = show ? at.X : gone;
         Rectangle less = new Rectangle(rest.X + (left ? full : 0), 0, rest.Width - full, rest.Height);   // 옆 칸이 있을 때 메인 화면의 자리
-        const int ms = 520;
-        foreach (Site v in Over()) if (!(v is Web) || v.Id == "card") v.Box.Visible = false;   // 카드가 멎으면 새 자리에 다시 얹는다. 색인으로 연 사이트는 그대로 둔다
+        const int ms = 620;
+        land = delegate { };   // 메인 화면의 자리가 바뀌어도 얹은 것은 아직 그대로 둔다
         SuspendLayout();
+        seats = null;
         Dictionary<string, object> d = new Dictionary<string, object>();
         d["show"] = show;
         d["px"] = full;
         d["left"] = left;
         d["ms"] = ms;
         d["x"] = rest.X;
+        d["n"] = ++slideN;   // 지난 움직임의 답이 늦게 와서 이번 것을 떠나보내지 않게
         Send("slide", d);
-        Action<double> put = delegate(double a) { side.Left = from + (int)((to - from) * a); grip.Left = left ? side.Right : side.Left - grip.Width; };
+        Action<double> put = delegate(double a) { side.Left = from + (int)((to - from) * a); grip.Left = left ? side.Right : side.Left - grip.Width; Native.Paint(side); };
         if (show) put(0);   // 창 밖에 놓은 뒤에 앞으로 꺼낸다. 거꾸로 하면 제자리에 한 번 번쩍 나타난다
         grip.BringToFront();
         side.BringToFront();
-        if (!show && left) Freeze(less);
+        if (!show && left) { Freeze(new Rectangle(Point.Empty, ClientSize)); Motion.Wait(); }   // 메인 화면이 왼쪽으로 옮겨 가며 잠깐 어긋난다. 창 전체를 덮고, 덮개가 모니터에 나온 뒤에 밑을 넓힌다
         if (!show) { Desk.Dock = DockStyle.None; Desk.Bounds = rest; }   // 밑에서 먼저 넓어지고, 옆 칸이 그 위를 지나 나간다
-        outgoing = !show;
         Action stop = delegate { };
+        bool[] whole = { false };   // 끝까지 갔는지. 도중에 끊기면 화면에 중간 모습이 있으므로 덮개를 뜨지 않는다
         System.Windows.Forms.Timer late = new System.Windows.Forms.Timer();
-        go = delegate { go = null; late.Dispose(); Thaw(); stop = Motion.Run(ms, put, Land); };
+        go = delegate { go = null; late.Dispose(); Board(show ? less : rest); Thaw(true); stop = Motion.Run(ms, delegate(double a) { put(a); foreach (Ride r in rides) r.At(a); }, delegate { whole[0] = true; Land(); }); };
         late.Interval = still != null ? 900 : 450;   // 화면이 바빠 답이 늦으면 먼저 떠난다
         late.Tick += delegate { if (go != null) go(); };
         late.Start();
@@ -1275,7 +1359,8 @@ public class DeskForm : Form
         {
             late.Dispose();
             stop();
-            if (show && left) Freeze(less);
+            rides.Clear();
+            if (show && whole[0]) { Freeze(less); Motion.Wait(); }   // 폭이 바뀌면 화면이 카드를 새로 그리는 동안 잠깐 빈다. 방금 모습으로 덮어 둔다
             if (show) Desk.Bounds = less;   // 먼저 좁혀야 앞뒤 순서를 되돌릴 때 옆 칸을 덮지 않는다
             Desk.Dock = DockStyle.Fill;
             l.Show(show);
@@ -1371,12 +1456,7 @@ public class DeskForm : Form
     void Video()
     {
         if (cinema != null) return;
-        if (land != null)   // 나머지는 움직임이 끝나면 다시 부른다. 나가는 옆 칸 밑에서는 사이트가 먼저 넓어진다
-        {
-            if (!outgoing) return;
-            foreach (Web w in webs.Values) if (w.Id != "card" && w.Show && w.Area.Width > 0) w.Box.Bounds = new Rectangle(Desk.Left + w.Area.X, Desk.Top + w.Area.Y, w.Area.Width, w.Area.Height);
-            return;
-        }
+        if (land != null) return;   // 움직임이 끝나면 다시 부른다
         foreach (Site v in Videos)
         {
             if (v.Open && area.Width > 0) v.Box.Bounds = new Rectangle(Desk.Left + area.X, Desk.Top + area.Y, area.Width, area.Height);
@@ -1906,7 +1986,7 @@ public class DeskForm : Form
     {
         try
         {
-            w.View.DefaultBackgroundColor = Color.White;   // 바탕색을 적지 않은 사이트는 흰 종이를 바란다
+            w.View.DefaultBackgroundColor = dark && deep ? Color.FromArgb(18, 18, 18) : Color.White;   // 바탕색을 적지 않은 사이트는 흰 종이를 바란다. 어둡게 그릴 때는 그 종이도 어두워야 번쩍이지 않는다
             await w.View.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.setAutoDarkModeOverride", dark && deep ? "{\"enabled\":true}" : "{}");
         }
         catch (Exception) { }   // 여는 사이에 닫았거나, 옛 WebView2라 이 기능이 없다
@@ -2044,7 +2124,12 @@ public class DeskForm : Form
         if (m == null) return;
         object v;
         string op = m.TryGetValue("op", out v) ? v as string : null;
-        if (op == "slid") { if (go != null) go(); else Later(still); }
+        if (op == "slid")
+        {
+            object n;
+            if (!m.TryGetValue("n", out n) || !(n is int)) Later(still);   // 새로 그렸다는 답
+            else if ((int)n == slideN && go != null) { seats = m.TryGetValue("seats", out v) ? v as System.Collections.IList : null; go(); }
+        }
         if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; if (m.TryGetValue("deep", out v) && v is bool) deep = (bool)v; Paint2(); try { File.WriteAllText(Path.Combine(Data, "look.txt"), dark ? "dark" : "light"); } catch (Exception) { } }
         if (op == "offline") Task.Run((Func<bool>)EnsureServer);
         if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); Send("app", Assembly.GetExecutingAssembly().GetName().Version.ToString(3)); Span(); }

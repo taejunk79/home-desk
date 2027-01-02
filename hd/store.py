@@ -8,7 +8,7 @@ LOCK = threading.RLock()
 
 DEFAULTS = {
     "settings": {
-        "theme": "light", "scale": 1, "pos": None, "off": ["th", "web", "rec", "tm"],
+        "theme": "light", "scale": 1, "font": "", "pos": None, "off": ["th", "web", "rec", "tm"],
         "rev": 1, "name": "Home Desk", "depth": "float", "video": "", "full": False,
         "cities": [{"name": "서울", "lat": 37.5665, "lon": 126.978}],
         "kinds": [{"id": "work", "name": "업무", "color": "#2b62c9", "words": ["회의", "미팅", "계약"]}, {"id": "due", "name": "마감·출간", "color": "#c2541c", "words": ["마감", "출간", "등록", "납품"]},

@@ -133,6 +133,8 @@ def set_settings(q):
             s["theme"] = q["theme"]
         if q.get("scale") in (0.9, 1, 1.12, 1.25):
             s["scale"] = q["scale"]
+        if "font" in q:
+            s["font"] = q["font"] if isinstance(q["font"], str) and re.fullmatch(r"[\w ]{0,40}", q["font"]) else ""
         if "pos" in q:
             s["pos"] = clean_pos(q["pos"])
         if "off" in q:
@@ -567,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.end_headers()
         if u.path == "/":
             s = store.load("settings")
-            page = (WEB / "index.html").read_text("utf-8").replace("%TOKEN%", TOKEN).replace("%V%", VERSION).replace("%DEPTH%", s["depth"]).replace("%NAME%", html.escape(s["name"])).replace("%THEME%", s["theme"]).replace("%SCALE%", str(s["scale"])).replace("%OS%", "mac" if shortcuts.MAC else "win")
+            page = (WEB / "index.html").read_text("utf-8").replace("%TOKEN%", TOKEN).replace("%V%", VERSION).replace("%DEPTH%", s["depth"]).replace("%NAME%", html.escape(s["name"])).replace("%THEME%", s["theme"]).replace("%SCALE%", str(s["scale"])).replace("%FONT%", s.get("font") or "Pretendard").replace("%OS%", "mac" if shortcuts.MAC else "win")
             if shortcuts.MAC:
                 page = page.replace("PC 저장공간", "Mac 저장공간").replace("PC 리소스", "Mac 리소스").replace("바탕화면의 바로가기로", "응용 프로그램의 Home Desk로")
             return self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")

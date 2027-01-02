@@ -33,7 +33,7 @@ const mark = () => { if (!moving) spotU = unit() * barZ, spots = new Map(cardsNo
 /* 움직이는 동안에는 자리를 재지 않는다. 다 멎으면 영상 자리와 색인 이음새를 다시 맞춘다 */
 let held = null;   // 채비하는 동안 멈춰 둔 움직임. 새 배치를 다 그린 뒤에 옆 칸과 한꺼번에 떠난다
 const play = (el, keys, o) => { const a = el.animate(keys, o); if (held) { a.pause(); held.push(a); } return a; };
-const together = (ms) => { const L = held; held = null; const off = () => { if (!L) return; L.forEach((a) => a.play()); tell({ op: 'slid' }); liftT = setTimeout(() => document.documentElement.classList.remove('lift'), ms * .65); }; requestAnimationFrame(() => requestAnimationFrame(off)); };
+const together = (seats, n) => { const L = held; held = null; const off = () => { if (!L) return; L.forEach((a) => a.play()); tell({ op: 'slid', seats, n }); }; requestAnimationFrame(() => requestAnimationFrame(off)); };
 async function move(list) { if (!list.length) return; moving++; placeVideo(); await Promise.allSettled(list.map(([el, from, o]) => play(el, [from, { opacity: 1, transform: 'none' }], { easing: EASE, fill: 'backwards', ...o }).finished)); if (!--moving) { mark(); seam(); placeVideo(); } }
 function reveal() {
   const r = document.documentElement; if (!r.classList.contains('boot')) return;
@@ -43,7 +43,7 @@ function reveal() {
   move([[$('.top'), { opacity: 0, transform: 'translateY(-10px)' }, { duration: 500 }], ...L.map(([c], i) => [c, { opacity: 0, transform: 'translateY(26px) scale(.96)' }, { duration: 620, delay: 40 + i * 38 }])]).then(() => { r.style.overflow = ''; });
 }
 /* 옆 칸과 카드가 같은 곡선으로 함께 움직인다. app/HomeDesk.cs의 Motion.Ease와 같은 식이다 */
-const spring = (t, k = 8.5) => (1 - (1 + k * t) * Math.exp(-k * t)) / (1 - (1 + k) * Math.exp(-k)), SPRING = `linear(${Array.from({ length: 41 }, (_, i) => spring(i / 40).toFixed(4)).join(',')})`;
+const spring = (t, k = 6.5) => (1 - (1 + k * t) * Math.exp(-k * t)) / (1 - (1 + k) * Math.exp(-k)), SPRING = `linear(${Array.from({ length: 41 }, (_, i) => spring(i / 40).toFixed(4)).join(',')})`;
 const unit = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
 /* 카드의 글자는 메인 화면의 폭에 맞추지만, 위쪽 메뉴와 색인, 옆 정보는 창 전체의 폭에 맞춘다. 옆 칸을 여닫아도 글자 크기가 그대로다 */
 let barZ = 1;
@@ -64,29 +64,33 @@ function flip(ms, dx = 0) {
 /* 위쪽 막대의 바탕은 늘이고, 그 안의 것은 옮긴다. 폭이나 여백을 움직이면 매번 배치를 다시 셈해 프레임이 반으로 떨어진다 */
 function bars(px, left, ms, k) {
   const o = { duration: ms, easing: SPRING, fill: 'backwards' }, end = { transform: 'none' };
-  for (const [q, pseudo] of [['.top', '::before'], ['#sites', '::after']]) { const el = $(q), w = el.getBoundingClientRect().width; if (w) { play(el, [{ transform: `scaleX(${(w - px) / w})` }, end], { ...o, pseudoElement: pseudo }); el.style.setProperty('--from', left ? '100%' : '0'); } }
-  for (const [q, at, goes] of [['.top h1', '0 50%', left], ['.top .tools', '100% 50%', !left], ['#sites .home', '0 50%', left], ['#sites .sts', '0 50%', left], ['.sta', '100% 50%', !left]]) { const el = $(q); if (!el) continue; const s = q.startsWith('.') ? k : 1; play(el, [{ transform: `translateX(${goes ? (left ? px : -px) / barZ : 0}px) scale(${s})`, transformOrigin: at }, { transform: 'none', transformOrigin: at }], o); }
+  for (const [q, pseudo] of [['.top', '::before'], ['#sites', '::after'], ['#stage', '::before']]) { const el = $(q), w = el.getBoundingClientRect().width; if (w) { play(el, [{ transform: `scaleX(${(w - px) / w})` }, end], { ...o, pseudoElement: pseudo }); el.style.setProperty('--from', left ? '100%' : '0'); } }
+  for (const [q, at, goes] of [['.top h1', '0 50%', left], ['.top .tools', '100% 50%', !left], ['#sites .home', '0 50%', left], ['#sites .sts', '0 50%', left], ['.sta', '100% 50%', !left], ['#side2', '100% 0', !left]]) { const el = $(q); if (!el) continue; const s = q.startsWith('.') ? k : 1; play(el, [{ transform: `translateX(${goes ? (left ? px : -px) / barZ : 0}px) scale(${s})`, transformOrigin: at }, { transform: 'none', transformOrigin: at }], o); }
 }
 const zone = (w, h = innerHeight) => [w <= 900, w <= 1199 || (w <= 1599 && w / h <= 1.3) || w / h <= 1.1, w >= 1600 && w / h >= 2.1].join();   // app.css에서 배치가 바뀌는 폭
-let pre = 0, leaving = null, spotU = 0, calmT, liftT;
+let pre = 0, preT, leaving = null, spotU = 0, calmT;
 /* 움직이는 동안 카드를 그림 한 장씩으로 만들어 옮기고(글자를 매번 새로 그리지 않는다), 크기에 딸린 작은 효과는 멈춘다.
-   그림(lift)은 아직 조금 움직이고 있을 때 글자로 되돌린다. 멎은 뒤에 되돌리면 글자가 한꺼번에 또렷해지며 깜빡여 보인다 */
-const settle = (ms) => { const c = document.documentElement.classList; c.add('sliding', 'lift'); clearTimeout(calmT); clearTimeout(liftT); calmT = setTimeout(() => c.remove('sliding', 'lift'), ms); };
-function unpre() { if (!pre) return; pre = 0; for (const k of ['--w', '--pl', '--pr']) document.documentElement.style.removeProperty(k); }
+   카드는 늘 그림 한 장씩으로 둔다(app.css의 will-change). 움직이는 도중에 바꾸면 새로 그리는 동안 카드가 한 장면 사라진다 */
+const settle = (ms) => { const c = document.documentElement.classList; c.add('sliding'); clearTimeout(calmT); calmT = setTimeout(() => c.remove('sliding'), ms); };
+function unpre() { clearTimeout(preT); if (!pre) return; pre = 0; for (const k of ['--w', '--pl', '--pr']) document.documentElement.style.removeProperty(k); }
 /* 들어올 때: 창이 아직 넓은 동안 카드만 미리 비켜 선다. 옆 칸이 멎고 창이 좁아지면 덧댄 여백을 걷으므로 보이는 것은 그대로다 */
+/* 사이트와 영상은 창 프로그램이 얹은 것이라, 갈 자리를 미리 알려 카드와 함께 옮기게 한다. 옮기는 동안에는 자리를 따로 보내지 않는다 */
+let ride = 0, rideT;
+const alight = () => { clearTimeout(rideT); if (ride) { ride = 0; placeVideo(); } }, board = (ms) => { ride = 1; clearTimeout(rideT); rideT = setTimeout(alight, ms); };
+const seats = () => (S.at ? [[S.at, '#sb']] : [['vid', '#vid'], ['card', '#web']]).map(([id, q]) => { const b = $(q).getBoundingClientRect(), r = devicePixelRatio; return { id, x: Math.round(b.left * r), y: Math.round(b.top * r), w: Math.round(b.width * r), h: Math.round(b.height * r) }; }).filter((b) => b.w > 0 && b.h > 0);
 function slide(d) {
-  const px = d.px / devicePixelRatio, ready = () => requestAnimationFrame(() => tell({ op: 'slid' })), r = document.documentElement.style; glideBy = 0;
-  if (still() || document.hidden || S.lay) { leaving = null; return ready(); }
-  settle(d.ms + 500);
+  const px = d.px / devicePixelRatio, ready = () => requestAnimationFrame(() => tell({ op: 'slid', n: d.n })), r = document.documentElement.style; glideBy = 0;
+  if (still() || document.hidden || S.lay) { leaving = null; alight(); return ready(); }
+  settle(d.ms + 500); board(d.ms + 900);
   if (!d.show) { leaving = { ...d, px, until: Date.now() + 700 }; if (Math.abs(innerWidth - spotW) > 40) leave(); return; }
-  const w = innerWidth - px; if (zone(w) !== zone(innerWidth)) { glideBy = Date.now() + d.ms + 900; return ready(); }
-  mark(); const u = unit() * barZ; pre = innerWidth; r.setProperty('--w', w / 100 + 'px'); r.setProperty(d.left ? '--pl' : '--pr', px + 'px'); fitCards(); held = []; flip(d.ms); bars(-px, d.left, d.ms, u / (unit() * barZ)); together(d.ms); setTimeout(unpre, d.ms + 2000);
+  const w = innerWidth - px; if (zone(w) !== zone(innerWidth)) { glideBy = Date.now() + d.ms + 900; alight(); return ready(); }
+  mark(); const u = unit() * barZ; pre = innerWidth; r.setProperty('--w', w / 100 + 'px'); r.setProperty(d.left ? '--pl' : '--pr', px + 'px'); fitCards(); const to = seats(); held = []; flip(d.ms); bars(-px, d.left, d.ms, u / (unit() * barZ)); together(to, d.n); clearTimeout(preT); preT = setTimeout(unpre, d.ms + 2000);
 }
-function leave() { const d = leaving; leaving = null; document.documentElement.style.setProperty('--bgx', -d.x / devicePixelRatio + 'px'); fitCards(); held = []; flip(d.ms, d.left ? d.px : 0); bars(d.px, d.left, d.ms, spotU / (unit() * barZ)); together(d.ms); }
+function leave() { const d = leaving; leaving = null; document.documentElement.style.setProperty('--bgx', -d.x / devicePixelRatio + 'px'); fitCards(); const to = seats(); held = []; flip(d.ms, d.left ? d.px : 0); bars(d.px, d.left, d.ms, spotU / (unit() * barZ)); together(to, d.n); board(d.ms + 80); }
 function glide() {   // 그 밖에 폭이 바뀔 때
   const r = document.documentElement.style; if (innerWidth >= parseFloat(r.getPropertyValue('--bgw')) - 2) r.setProperty('--bgx', '0px');   // 왼쪽 옆 칸이 나가며 화면이 넓어진 순간에도 그림이 제자리에 있게
   const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => tell({ op: 'slid' })));   // 새로 그렸으니 덮은 것을 걷어도 된다
-  if (pre && innerWidth !== pre) { unpre(); spotW = innerWidth; fitCards(); return drawn(); }
+  if (pre && innerWidth !== pre) { unpre(); spotW = innerWidth; fitCards(); alight(); return drawn(); }
   if (leaving && Date.now() < leaving.until) return leave();
   if (still() || Date.now() > glideBy || S.lay || document.hidden) return;
   if (Math.abs(innerWidth - spotW) > 40) { glideBy = 0; flip(420); drawn(); }
@@ -538,7 +542,7 @@ function placeWebs() {
 }
 let vlast = '';
 function placeVideo() {
-  if (!HOST || !S.set) return; placeWebs(); const k = S.set.off.includes('vid') ? '' : S.set.video, b = $('#vid').getBoundingClientRect();
+  if (!HOST || !S.set || ride) return; placeWebs(); const k = S.set.off.includes('vid') ? '' : S.set.video, b = $('#vid').getBoundingClientRect();
   const gone = (x) => getComputedStyle(x).display === 'none', over = $$('.pop').some((p) => { if (gone(p)) return false; const q = p.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
   const m = { op: 'video', site: k || '', show: !!b.width && gone(dlg) && !S.at && !S.lay && !over && !moving, x: Math.round(b.left * devicePixelRatio), y: Math.round(b.top * devicePixelRatio), w: Math.round(b.width * devicePixelRatio), h: Math.round(b.height * devicePixelRatio) }, t = JSON.stringify(m);
   if (t !== vlast) { vlast = t; tell(m); } if (k && m.show) $('#vid').classList.add('up');
@@ -546,8 +550,8 @@ function placeVideo() {
 /* ── 열어 둔 사이트 ── 위쪽 색인으로 메인 화면과 오간다. 누른 자리에서 커지고, 다 커지면 그 자리에 사이트가 나온다 */
 const stage = $('#stage'), site = (id) => S.sites.find((t) => t.id === id); S.sites = []; S.at = ''; let rise = false, seq = 0;
 function lookAt(url, name) {
-  let t = S.sites.find((x) => x.url === url);
-  if (!t) { if (S.sites.length >= 8) return toast('사이트는 8개까지 열어 둡니다. 쓰지 않는 것을 닫아 주세요'); t = { id: 's' + ++seq, url, name: name || '', place: '' }; S.sites.push(t); $('#sb').classList.remove('up'); }
+  let t = S.sites.find((x) => x.url === url && (!x.home || x.home === x.place));   // 같은 것이 열려 있으면 그 색인으로 간다. 다른 사이트로 옮겨 갔으면 새로 연다
+  if (!t) { if (S.sites.length >= 12) return toast('사이트는 12개까지 열어 둡니다. 쓰지 않는 것을 닫아 주세요'); t = { id: 's' + ++seq, url, name: name || '', place: '' }; S.sites.push(t); $('#sb').classList.remove('up'); }
   siteGo(t.id);
 }
 function siteGo(id) {
@@ -559,6 +563,7 @@ function siteEnd(id, keep) {   // keep: 창 프로그램이 이미 치웠거나 
   const i = S.sites.findIndex((t) => t.id === id); if (i < 0) return; S.sites.splice(i, 1); delete last[id]; if (!keep) tell({ op: 'web', id, url: '', show: false, x: 0, y: 0, w: 0, h: 0 });
   if (S.at === id) siteGo((S.sites[i] || S.sites[i - 1] || { id: '' }).id); else drawSites();
 }
+$('#sites').addEventListener('wheel', (e) => { const q = e.target.closest('.sts'); if (q && q.scrollWidth > q.clientWidth && e.deltaY) { e.preventDefault(); q.scrollLeft += e.deltaY; } }, { passive: false });
 const label = (x) => (x.name && (!x.home || x.home === x.place) ? x.name : x.title || x.place) || x.name || '여는 중';   // 다른 사이트로 옮겨 갔으면 그 제목
 function drawSites() {
   const el = $('#sites'), t = site(S.at), starred = t && S.marks.some((m) => m.url === t.now), dark = document.documentElement.dataset.theme === 'dark'; el.hidden = !S.sites.length;
@@ -592,7 +597,7 @@ const mine = () => { const L = [...S.bm.quick, ...S.bm.tabs.flatMap((t) => t.ite
 const letter = (n) => `<i style="background:hsl(${[...n].reduce((a, c) => a * 31 + c.charCodeAt(0) >>> 0, 7) % 360} 38% 42%)">${esc([...n.trim()][0] || '·')}</i>`;
 function drawMarks() {
   const el = $('#mk'); if (!el) return; const q = $('#mk-q').value.trim().toLowerCase(), open = new Set($$('details[open]', el).map((d) => d.dataset.f));
-  const row = (m, own) => `<div class="mkr"><button data-act="mark-go" data-u="${esc(m.url)}" data-n="${esc(m.name)}" title="${esc(m.name + '\n' + m.url)}">${own && m.icon ? `<img src="/icon/${esc(m.icon)}" alt="">` : letter(m.name)}<span class="el">${esc(m.name)}</span></button><button class="x" data-act="mark-go" data-new="1" data-u="${esc(m.url)}" data-n="${esc(m.name)}" title="색인을 하나 더 열기" aria-label="${esc(m.name)} 새 색인으로">＋</button>${own ? '' : `<button class="x" data-act="mark-drop" data-id="${m.id}" title="빼기" aria-label="${esc(m.name)} 빼기">×</button>`}</div>`;
+  const row = (m, own) => `<div class="mkr"><button data-act="mark-go" data-u="${esc(m.url)}" data-n="${esc(m.name)}" title="${esc(m.name + '\n' + m.url)}">${own && m.icon ? `<img src="/icon/${esc(m.icon)}" alt="">` : letter(m.name)}<span class="el">${esc(m.name)}</span></button><button class="x" data-act="mark-go" data-here="1" data-u="${esc(m.url)}" data-n="${esc(m.name)}" title="지금 색인에서 바꿔 열기" aria-label="${esc(m.name)} 지금 색인에서 열기">⇄</button>${own ? '' : `<button class="x" data-act="mark-drop" data-id="${m.id}" title="빼기" aria-label="${esc(m.name)} 빼기">×</button>`}</div>`;
   if (q) { const L = [...mine().map((m) => [m, 1]), ...S.marks.map((m) => [m, 0])].filter(([m]) => (m.name + ' ' + m.url).toLowerCase().includes(q)); el.innerHTML = L.slice(0, 150).map(([m, o]) => row(m, o)).join('') || '<p>찾는 것이 없습니다.</p>'; return; }
   const G = new Map(); for (const m of S.marks) { if (!G.has(m.folder)) G.set(m.folder, []); G.get(m.folder).push(m); }
   const box = (name, L, own, first) => `<details data-f="${esc(name)}"${open.has(name) || (first && !el.firstChild) ? ' open' : ''}><summary><span class="el">${esc(name)}</span><small>${L.length}</small>${own ? '' : `<button class="x" data-act="mark-folder" data-f="${esc(name)}" title="이 묶음 빼기" aria-label="${esc(name)} 묶음 빼기">×</button>`}</summary>${L.map((m) => row(m, own)).join('')}</details>`;
@@ -713,9 +718,12 @@ const named = () => { $('#me').textContent = document.title = me(); tell({ op: '
 const rename = () => sheet('이름 바꾸기', field('화면 왼쪽 위와 창 제목에 나올 이름', `<input name="name" value="${esc(me())}" maxlength="30" autofocus>`) + (MAC ? '' : '<p>바탕화면 바로가기의 이름은 그대로입니다. 바로가기는 F2로 바꿔도 잘 열립니다.</p>'), SAVE, async () => { S.set = await api('settings', { name: val('name') }); named(); drawPC(); dlg.close(); });
 
 /* ── 설정 ── */
-const NEED = '2.17.0';   // 이 화면이 필요로 하는 창 프로그램의 판. app/HomeDesk.cs를 고치면 함께 올린다
+const NEED = '2.18.0';   // 이 화면이 필요로 하는 창 프로그램의 판. app/HomeDesk.cs를 고치면 함께 올린다
 const DEPTH = [['flat', '없음'], ['soft', '은은하게'], ['float', '떠 있는 느낌'], ['slab', '두께가 있는 판'], ['puffy', '도톰한 양각']];
 const depth = () => { document.documentElement.dataset.depth = S.set.depth; };
+/* 이 컴퓨터에 깔린 글꼴만 보여 준다. 글꼴이 없으면 대신 쓰는 글꼴과 폭이 같게 나온다 */
+const FONTS = [['Pretendard', '프리텐다드'], ['Noto Sans KR', '본고딕'], ['Malgun Gothic', '맑은 고딕'], ['Apple SD Gothic Neo', '애플 고딕'], ['NanumGothic', '나눔고딕'], ['NanumSquare Neo', '나눔스퀘어 네오'], ['KoPubWorldDotum', 'KoPub 돋움'], ['IBM Plex Sans KR', 'IBM 플렉스'], ['Wanted Sans', '원티드 산스'], ['SUIT', '수트'], ['Gowun Dodum', '고운돋움']];
+function fontsHere() { const c = document.createElement('canvas').getContext('2d'), w = (f) => { c.font = `40px ${f}`; return c.measureText('가나다 Home Desk 0123').width; }; return FONTS.filter(([k], i) => !i || ['serif', 'monospace'].every((b) => Math.abs(w(`"${k}",${b}`) - w(b)) > .1)); }
 const chips = (act, L, v) => `<div class="chips">${L.map(([k, n]) => `<button type="button" data-act="${act}" data-k="${k}" class="${k === v ? 'on' : ''}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>`;
 const pick = (act, v) => $$(`[data-act=${act}]`, dlg).forEach((b) => { const o = b.dataset.k === String(v); b.classList.toggle('on', o); b.setAttribute('aria-pressed', o); });
 const PARTS = [['look', '화면'], ['cal', '일정'], ['bell', '알림'], ['side', '옆 화면'], ['ai', 'AI'], ['etc', '일반']], PART_OF = { cals: 'cal', kinds: 'cal' };
@@ -725,6 +733,7 @@ async function settings(to) {
   const line = (name, help, control) => `<div class="sl"><div><b>${name}</b>${help ? `<small>${help}</small>` : ''}</div>${control}</div>`;
   const B = {
     look: line('글자·아이콘 크기', '카드마다 다시 크기에 맞춰집니다', chips('scale', [[.9, '아주 작게'], [1, '작게'], [1.12, '보통'], [1.25, '크게']], s.scale))
+      + `<div class="sl col"><div><b>글꼴</b><small>이 컴퓨터에 깔린 글꼴입니다. 고르면 바로 바뀝니다</small></div><div class="chips fonts">${fontsHere().map(([k, n]) => `<button type="button" data-act="font" data-k="${k}" style="font-family:'${k}'" class="${k === (s.font || 'Pretendard') ? 'on' : ''}" aria-pressed="${k === (s.font || 'Pretendard')}">${n}</button>`).join('')}</div></div>`
       + `<div class="sl col"><div><b>카드 입체감</b><small>고르면 바로 바뀝니다</small></div><div class="depths">${DEPTH.map(([k, n]) => `<button type="button" data-act="depth" data-k="${k}" class="${k === s.depth ? 'on' : ''}" aria-pressed="${k === s.depth}"><span data-depth="${k}"><i></i></span>${n}</button>`).join('')}</div></div>`
       + line('밝기', '', chips('theme', [['light', '라이트'], ['dark', '다크']], s.theme)) + (HOST && S.app ? line('다크일 때 사이트', '어두운 화면이 없는 사이트도 어둡게 보여 줍니다. 사진은 그대로입니다', chips('deep', [['1', '어둡게'], ['0', '원래 색']], s.deep ? '1' : '0')) : '') + line('배경 그림', '기본 그림이나 내 사진을 고르고 투명도를 맞춥니다', '<button type="button" class="b" data-act="bg-open">배경 고르기</button>'),
     cal: `<h3 id="kinds">일정 종류와 색</h3><p>제목에 낱말이 들어 있으면 그 색이 됩니다. 일정을 눌러 직접 고를 수도 있습니다.</p>${s.kinds.map((k, i) => `<div class="krow" data-id="${esc(k.id)}"><input type="color" name="kcolor" value="${esc(k.color)}" aria-label="색"><input name="kname" value="${esc(k.name)}" aria-label="종류 이름" maxlength="20"><input name="kwords" value="${esc(k.words.join(', '))}" aria-label="낱말" placeholder="낱말: 회의, 미팅"><button type="button" class="b red" data-act="kind-drop" data-i="${i}">삭제</button></div>`).join('')}<div><button type="button" class="b" data-act="kind-add">종류 추가</button></div>
@@ -882,7 +891,7 @@ function cityDialog() {
 /* ── 누르기 ── */
 const ACT = {
   close, rename,   'pn-toggle': () => { PN.off = !PN.off; keepPN(); panel(); drawSites(); }, 'pn-tab': (d) => { PN.tab = d.k; keepPN(); panel(); },
-  'mark-go': (d) => { const t = site(S.at); if (d.new || !t) return lookAt(d.u, d.n); tell({ op: 'web-do', id: t.id, act: 'go', url: d.u }); Object.assign(t, { url: d.u, name: d.n, home: '', place: '' }); drawSites(); placeVideo(); },
+  'mark-go': (d) => { const t = site(S.at); if (!d.here || !t) return lookAt(d.u, d.n); tell({ op: 'web-do', id: t.id, act: 'go', url: d.u }); Object.assign(t, { url: d.u, name: d.n, home: '', place: '' }); drawSites(); placeVideo(); },
   'mark-star': () => { const t = site(S.at); if (!t || !t.now) return; return marks(S.marks.some((m) => m.url === t.now) ? { op: 'drop', url: t.now } : { op: 'add', url: t.now, name: t.title || label(t) }); },
   'mark-drop': (d) => marks({ op: 'drop', id: d.id }), 'mark-folder': (d) => { if (confirm(`'${d.f}' 묶음을 사이트 즐겨찾기에서 뺄까요? 브라우저의 즐겨찾기는 그대로입니다.`)) return marks({ op: 'drop_folder', folder: d.f }); }, 'mark-import': (d) => marksDialog(d.id),
   deep: async (d) => { S.set = await api('settings', { deep: d.k === '1' }); pick('deep', d.k); tell({ op: 'theme', dark: document.documentElement.dataset.theme === 'dark', deep: S.set.deep }); drawSites(); },
@@ -891,6 +900,7 @@ const ACT = {
   depth: async (d) => { S.set = await api('settings', { depth: d.k }); depth(); pick('depth', d.k); }, settings: (d) => settings(d.to),
   'bg-open': () => sheet('배경', `<div id="bgbox">${bgBox()}</div>`, '', null, true),
   'bg-set': (d) => bg({ op: 'set', name: d.n }), 'bg-drop': (d) => { if (confirm('이 사진을 배경 목록에서 뺄까요? 원본 사진은 그대로 있습니다.')) return bg({ op: 'drop', name: d.n }); },
+  font: async (d) => { S.set = await api('settings', { font: d.k === 'Pretendard' ? '' : d.k }); document.documentElement.style.setProperty('--font', `'${d.k}'`); fitCards(); $$('[data-act=font]', dlg).forEach((b) => { b.classList.toggle('on', b.dataset.k === d.k); b.setAttribute('aria-pressed', b.dataset.k === d.k); }); },
   scale: async (d) => { S.set = await api('settings', { scale: +d.k }); document.documentElement.style.setProperty('--k', d.k); fitCards(); $$('[data-act=scale]', dlg).forEach((b) => { b.classList.toggle('on', b.dataset.k === d.k); b.setAttribute('aria-pressed', b.dataset.k === d.k); }); },
   city: (d) => { S.city = +d.i; weather(); }, 'wx-again': weather, 'wx-tab': (d) => { S.wxTab = +d.i; drawWx(); },
   tab: (d) => { S.tab = +d.i; bookmarks(); }, 'tab-add': () => askName('색인 추가', '', (n) => bm({ op: 'add_tab', name: n })), 'tab-name': () => askName('색인 이름 바꾸기', tab().name, (n) => bm({ op: 'rename_tab', tab: tab().id, name: n })),
