@@ -502,6 +502,8 @@ def edit(q):
                 if t["id"] == "quick" or any(x.get("src") == it["id"] for x in b["quick"]):
                     raise ValueError("이미 빠른 실행에 있습니다")
                 new, n = clone(it), q.get("index")
+                if str(q.get("name") or "").strip():
+                    new["name"] = _name(q["name"])
                 b["quick"].insert(len(b["quick"]) if n is None else max(0, int(n)), new)
                 if not new.get("icon"):
                     fresh.append(new)

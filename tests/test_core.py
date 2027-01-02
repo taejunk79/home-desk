@@ -1,4 +1,4 @@
-import base64, datetime as dt, json, os, sys, tempfile, time, unittest
+import base64, datetime as dt, json, os, re, sys, tempfile, time, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -243,7 +243,9 @@ class Shortcuts(unittest.TestCase):
         src.write_bytes(b"L\0\0\0")
         app = shortcuts.edit({"op": "add", "tab": "a", "name": "앱", "target": str(src)})["bookmarks"]["tabs"][0]["items"][0]
         shortcuts.edit({"op": "icon", "id": app["id"], "data": "data:," + base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()})
-        b = shortcuts.edit({"op": "pin", "id": app["id"]})["bookmarks"]
+        b = shortcuts.edit({"op": "pin", "id": app["id"], "name": "새 이름"})["bookmarks"]
+        self.assertEqual((b["tabs"][0]["items"][0]["name"], b["quick"][0]["name"]), ("앱", "새 이름"))
+        b = shortcuts.edit({"op": "rename", "id": b["quick"][0]["id"], "name": "앱"})["bookmarks"]
         old, new = b["tabs"][0]["items"][0], b["quick"][0]
         self.assertTrue(new["id"] != old["id"] and new["link"] != old["link"] and new["icon"] != old["icon"])
         for bad in (old["id"], new["id"]):
@@ -570,6 +572,38 @@ class AutoExit(unittest.TestCase):
         T.beat("a"); T.forget()
         t[0] = 7
         self.assertTrue(T.expired())
+
+    def test_renew(self):  # 켜 둔 채 새 판을 덮어쓰면 화면을 여는 순간 새 서버로 바뀐다
+        import shutil, subprocess, urllib.request
+        d, port = Path(tempfile.mkdtemp()), "5096"
+        for n in ("hd", "web"):
+            shutil.copytree(store.ROOT / n, d / n)
+        shutil.copy2(store.ROOT / "server.py", d)
+        env = dict(os.environ, HOMEDESK_DATA=str(d / "data"), HOMEDESK_PORT=port, LOCALAPPDATA=str(d), USERPROFILE=str(d), HOME=str(d), CODEX_HOME=str(d))
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        get = lambda path: op.open("http://127.0.0.1:%s%s" % (port, path), timeout=30).read().decode("utf-8")
+        p = subprocess.Popen([sys.executable, str(d / "server.py"), "--auto-exit"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(80):
+            try:
+                get("/api/ping")
+                break
+            except OSError:
+                time.sleep(.1)
+        (d / "hd" / "__init__.py").write_text('VERSION = "99.0"\n', "utf-8")
+        page = get("/")
+        self.assertIn("app.js?v=99.0", page)
+        self.assertEqual(json.loads(get("/api/ping"))["version"], "99.0")
+        self.assertEqual(p.wait(10), 0)
+        token = re.search(r'name="?hd-token"? content="([^"]+)"', page)[1]  # 탭이 열렸다 닫힌 것으로 알려 스스로 꺼지게 한다
+        for name in ("heartbeat", "tab-close"):
+            op.open(urllib.request.Request("http://127.0.0.1:%s/api/%s" % (port, name), json.dumps({"tab": "t", "token": token}).encode()), timeout=5).read()
+        for _ in range(150):
+            try:
+                get("/api/ping")
+            except OSError:
+                return
+            time.sleep(.1)
+        self.fail("새 서버가 꺼지지 않았습니다")
 
     def test_tabs(self):
         t = [0]

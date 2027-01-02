@@ -180,11 +180,11 @@ const val = (n) => { const x = $(`[name=${n}]`, dlg); return x ? (x.type === 'ch
 const field = (label, html) => `<label class="f"><span>${label}</span>${html}</label>`;
 const SAVE = '<span class="sp"></span><button type="button" class="b" data-act="close">취소</button><button class="b dark">저장</button>';
 
-async function pin(id, index) { await bm({ op: 'pin', id, index }); toast('빠른 실행에 넣었습니다. 즐겨찾기에도 그대로 있습니다'); }
+async function pin(id, index, name) { await bm({ op: 'pin', id, index, name }); toast('빠른 실행에 넣었습니다. 즐겨찾기에도 그대로 있습니다'); }
 function addItem(q) {
   const have = q ? S.bm.tabs.map((t) => [t.name, t.items.filter((i) => !S.bm.quick.some((x) => x.src === i.id))]).filter((t) => t[1].length) : [];
   sheet(q ? '빠른 실행에 추가' : `"${tab().name}"에 추가`, `${have.length ? field('즐겨찾기에서 고르기', `<select name="src"><option value="">고르지 않고 아래에 직접 적기</option>${have.map(([n, L]) => `<optgroup label="${esc(n)}">${L.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`) : ''}${field('이름', '<input name="name" autofocus placeholder="비워 두면 자동으로 정합니다">')}<div class="fs">${field('사이트 주소 또는 프로그램 위치', '<input name="target" placeholder="https://… 또는 C:\\…">')}<button type="button" class="b" data-act="pick">프로그램 찾기</button></div><p>사이트는 새 탭으로 열리고, 프로그램과 게임은 바로 실행됩니다. 아이콘은 자동으로 가져옵니다.</p>`, SAVE,
-    async () => { if (val('src')) { await pin(val('src')); return dlg.close(); } if (!val('target')) throw Error('사이트 주소나 프로그램 위치를 적어 주세요'); await bm({ op: 'add', tab: q ? 'quick' : tab().id, name: val('name'), target: val('target') }); dlg.close(); });
+    async () => { if (val('src')) { await pin(val('src'), undefined, val('name')); return dlg.close(); } if (!val('target')) throw Error('사이트 주소나 프로그램 위치를 적어 주세요'); await bm({ op: 'add', tab: q ? 'quick' : tab().id, name: val('name'), target: val('target') }); dlg.close(); });
 }
 function editItem(i) {
   const q = isQuick(i.id);
@@ -225,6 +225,7 @@ dlg.addEventListener('change', (e) => {
   if (nm === 'date') { const u = $('[name=until]', dlg); if (u && u.value < e.target.value) u.value = e.target.value; return; }
   if (/^k(name|color|words)$/.test(nm)) { run(async () => { S.set = await api('settings', { kinds: readKinds() }); calendar(); }); return; }
   if (nm === 'autostart') { const b = e.target; run(async () => { try { b.checked = (await api('autostart', { on: b.checked })).on; toast(b.checked ? '이제 PC를 켜면 이 프로그램이 자동으로 열립니다' : '자동 실행을 껐습니다'); } catch (x) { b.checked = !b.checked; throw x; } }); return; }
+  if (nm === 'src') { for (const x of $$('[name=target],[data-act=pick]', dlg)) x.disabled = !!e.target.value; return; }
   if (nm === 'every') { run(async () => { await saveThreads({ ...pn(), every: +e.target.value }); pane(); }); return; }
   if (nm === 'bgfile') { const L = [...e.target.files]; run(async () => { for (const [i, f] of L.entries()) { toast(`사진을 넣는 중입니다 (${i + 1}/${L.length})`); await bg({ op: 'add', data: await shrink(f) }); } }); return; }
   if (nm === 'dim' || nm === 'glass') { run(async () => { S.set = await api('background', { op: 'look', [nm]: +e.target.value }); }); return; }

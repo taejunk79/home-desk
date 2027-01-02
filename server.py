@@ -55,6 +55,34 @@ class Tabs:
 TABS = Tabs()
 
 
+class Renew:
+    """파일이 새 판으로 바뀌었는데 옛 서버가 살아 있으면, 화면을 열 때 새 서버로 바꾼다. 옛 서버는 새 화면의 요청을 알아듣지 못한다."""
+
+    def __init__(self):
+        self.ask, self.done = threading.Event(), threading.Event()
+
+    def due(self):
+        try:
+            m = re.search(r'VERSION = "([^"]+)"', (Path(__file__).resolve().parent / "hd" / "__init__.py").read_text("utf-8"))
+        except OSError:
+            return False
+        return bool(m) and m[1] != VERSION
+
+    def swap(self, args):
+        """새 서버를 켜고 대답할 때까지 기다린다. 이 서버는 자리를 비운 뒤에 불러야 한다."""
+        here = Path(__file__).resolve()
+        subprocess.Popen([sys.executable, str(here), *args], cwd=str(here.parent), creationflags=shortcuts.NOWIN)
+        for _ in range(60):
+            if running():
+                break
+            time.sleep(.25)
+        self.done.set()
+        time.sleep(1)  # 기다리던 화면에 새 서버로 가라고 답할 틈
+
+
+RENEW = Renew()
+
+
 # ── 화면에 보내는 설정: 비공개 주소는 빼고 보낸다 ──
 def public_settings():
     s = store.load("settings")
@@ -435,6 +463,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self.token(self.headers.get("X-HD-Token")):
                 return self.send(403, {"error": "expired"})
             return self.run(fn, {k: v[0] for k, v in parse_qs(u.query).items()})
+        if u.path == "/" and RENEW.due():
+            RENEW.ask.set()
+            RENEW.done.wait(20)
+            self.close_connection = True  # 이어 쓰면 새 서버가 아니라 이 서버로 다시 온다
+            self.send_response(303)
+            for k, v in (("Location", "/"), ("Content-Length", "0"), ("Cache-Control", "no-store"), ("Connection", "close")):
+                self.send_header(k, v)
+            return self.end_headers()
         if u.path == "/":
             s = store.load("settings")
             page = (WEB / "index.html").read_text("utf-8").replace("%TOKEN%", TOKEN).replace("%V%", VERSION).replace("%DEPTH%", s["depth"]).replace("%NAME%", html.escape(s["name"])).replace("%THEME%", s["theme"]).replace("%SCALE%", str(s["scale"]))
@@ -579,8 +615,11 @@ def main():
     was = store.migrate()
     if sys.stdout is None or sys.stderr is None:  # pythonw에는 출력 창이 없다
         log = store.DATA / "server.log"
-        if log.exists() and log.stat().st_size > 1_000_000:
-            os.replace(log, log.with_name("server.old.log"))
+        try:
+            if log.exists() and log.stat().st_size > 1_000_000:
+                os.replace(log, log.with_name("server.old.log"))
+        except OSError:  # 자리를 넘겨주는 옛 서버가 아직 쓰고 있다
+            pass
         sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)
     url = "http://127.0.0.1:%d/" % PORT
     if running():
@@ -603,12 +642,16 @@ def main():
             if watch.gone():
                 _quiet(taskbar)
                 TABS.forget()
-            time.sleep(1)
+            if RENEW.ask.wait(1):
+                break
     except KeyboardInterrupt:
         pass
     with store.LOCK:  # 저장 중이면 끝날 때까지 기다린다
         srv.shutdown()
-    print(dt.datetime.now().isoformat(timespec="seconds"), "종료")
+    print(dt.datetime.now().isoformat(timespec="seconds"), "새 판으로 바꿔 켭니다" if RENEW.ask.is_set() else "종료")
+    if RENEW.ask.is_set():
+        srv.server_close()
+        RENEW.swap((["--auto-exit"] if a.auto_exit else []) + (["--watch-pid", str(watch.pid)] if watch.pid else []))
     return 0
 
 
