@@ -17,6 +17,7 @@
   <div class="tools">
     <div class="seg" id="themes"></div>
     <div class="rel"><div class="seg" id="panes" role="group" aria-label="옆에 띄울 화면"></div><div class="pop" id="bots" hidden></div></div>
+    <div class="rel" id="framebox" hidden><button class="b" data-act="frame" id="framebtn" aria-expanded="false">창 크기 ▾</button><div class="pop" id="frame" hidden></div></div>
     <button class="b" data-act="full" id="fullbtn" hidden>전체 화면</button>
     <button class="b" data-act="bg-open">배경</button>
     <button class="b" data-act="settings">설정</button>
@@ -51,7 +52,7 @@
   <section class="card tm" data-card="tm"><div class="hd"><h2>타이머</h2><span class="sub" id="tm-sub"></span></div><div id="tm" class="tmx"></div></section>
   <section class="card res" data-card="res"><div class="hd"><h2>PC 리소스</h2><span class="sub" id="res-sub"></span></div><div class="gauges" id="res"></div></section>
 </main>
-<section id="stage" aria-label="사이트"><div><p>여는 중입니다…</p></div></section>
+<section id="stage" aria-label="사이트"><aside id="side2" aria-label="옆 정보"></aside><div id="sb"><p>여는 중입니다…</p></div></section>
 </div>
 <footer class="tray" id="tray" aria-label="작업 막대" hidden>
   <button class="tk" data-act="shell" data-k="start" title="Windows 시작 메뉴"><svg viewBox="0 0 24 24" class="win" aria-hidden="true"><path d="M4 4h7.500v7.500H4zM12.500 4H20v7.500h-7.500zM4 12.500h7.500V20H4zM12.500 12.500H20V20h-7.500z"/></svg><span>시작</span></button>

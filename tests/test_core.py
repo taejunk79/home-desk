@@ -416,6 +416,30 @@ class Store(unittest.TestCase):
             with mock.patch.object(server, "browser", lambda exe: None), self.assertRaises(ValueError):
                 server.site({"url": "https://example.com", "with": "chrome"})
 
+    def test_marks(self):
+        """크롬·엣지의 즐겨찾기를 폴더를 골라 가져온다. 두 번 가져와도 겹치지 않는다."""
+        from hd import marks
+        d = Path(tempfile.mkdtemp()); f = d / "chrome" / "Default"; f.mkdir(parents=True)
+        url = lambda n, u: {"type": "url", "name": n, "url": u}
+        (f / "Bookmarks").write_text(json.dumps({"roots": {"bookmark_bar": {"children": [url("가", "https://a.com/"), url("설정", "chrome://settings"), {"type": "folder", "name": "뉴스", "children": [url("나", "https://b.com/"), {"type": "folder", "name": "해외", "children": [url("", "https://c.com/x")]}]}]},
+                                                           "other": {"children": [url("다", "https://d.com/"), url("스크립트", "javascript:alert(1)")]}}}), "utf-8")
+        with mock.patch.dict(os.environ, {"HOMEDESK_BROWSERS": str(d)}):
+            self.assertEqual([(x["id"], x["who"]) for x in marks.sources({})], [("chrome:Default", "기본 프로필")])
+            self.assertNotIn("file", marks.sources({})[0])
+            self.assertEqual([(x["folder"], x["all"]) for x in marks.sources({"id": "chrome:Default"})], [("즐겨찾기 모음", 1), ("뉴스", 1), ("뉴스 / 해외", 1), ("기타 즐겨찾기", 1)])
+            r = marks.edit({"op": "import", "from": "chrome:Default", "folders": ["뉴스", "뉴스 / 해외"]})
+            self.assertEqual((r["added"], [m["name"] for m in r["marks"]]), (2, ["나", "c.com"]))
+            self.assertEqual(marks.edit({"op": "import", "from": "chrome:Default", "folders": ["뉴스", "기타 즐겨찾기"]})["added"], 1)
+            for bad in ("chrome:../..", "", None):
+                with self.assertRaises(ValueError):
+                    marks.edit({"op": "import", "from": bad, "folders": ["뉴스"]})
+        self.assertEqual(marks.edit({"op": "add", "url": "https://a.com/", "name": "가"})["marks"][0]["folder"], "내가 더한 것")
+        self.assertEqual(marks.edit({"op": "drop", "url": "https://a.com/"})["marks"][0]["name"], "나")
+        self.assertEqual(len(marks.edit({"op": "drop_folder", "folder": "뉴스"})["marks"]), 2)
+        with self.assertRaises(ValueError):
+            marks.edit({"op": "add", "url": "javascript:alert(1)"})
+        store.save("marks", {"marks": []})
+
     def test_recent(self):
         from hd import recent
         from unittest import mock

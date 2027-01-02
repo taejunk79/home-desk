@@ -22,7 +22,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: AssemblyTitle("Home Desk")]
 [assembly: AssemblyProduct("Home Desk")]
-[assembly: AssemblyVersion("2.15.0.0")]
+[assembly: AssemblyVersion("2.16.0.0")]
 
 static class Native
 {
@@ -31,6 +31,14 @@ static class Native
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, int[] value, int size);
+
+    /// <summary>눈에 보이는 창의 자리. Windows는 창 둘레에 보이지 않는 여백을 두므로 Bounds와 다르다.</summary>
+    public static Rectangle Seen(Form f)
+    {
+        int[] r = new int[4];
+        return DwmGetWindowAttribute(f.Handle, 9, r, 16) == 0 && r[2] > r[0] ? Rectangle.FromLTRB(r[0], r[1], r[2], r[3]) : f.Bounds;
+    }
 
     public static float Scale(Control c)
     {
@@ -52,36 +60,44 @@ static class Native
 public static class Motion
 {
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint n, out bool on, uint flags);
-    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
-    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
 
     public static bool On
     {
         get { bool on; try { return SystemParametersInfo(0x1042, 0, out on, 0) && on; } catch (Exception) { return false; } }
     }
 
-    public static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); return 1 - Math.Pow(1 - t, 4); }
+    /// <summary>스프링처럼 천천히 떠나 길게 멎는다. web/app.js의 SPRING과 같은 곡선이라 카드와 옆 칸이 한 몸으로 움직인다.</summary>
+    public static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); const double k = 8.5; return (1 - (1 + k * t) * Math.Exp(-k * t)) / (1 - (1 + k) * Math.Exp(-k)); }
 
     /// <summary>ms 동안 step에 0에서 1까지를 넘긴다. 돌려준 것을 부르면 그 자리에서 멈춘다(done은 부르지 않는다).</summary>
     public static Action Run(int ms, Action<double> step, Action done)
     {
         Stopwatch w = Stopwatch.StartNew();
-        System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
-        bool live = true;
-        Action stop = delegate { if (!live) return; live = false; t.Dispose(); timeEndPeriod(1); };
-        timeBeginPeriod(1);   // 기본 간격으로는 움직임이 끊겨 보인다
-        t.Interval = 8;
-        t.Tick += delegate
+        SynchronizationContext ui = SynchronizationContext.Current;
+        bool[] live = { true };
+        int[] busy = { 0 };
+        SendOrPostCallback tick = delegate
         {
-            if (!live) return;
+            busy[0] = 0;
+            if (!live[0]) return;
             double at = w.Elapsed.TotalMilliseconds / ms;
             if (at < 1) { step(Ease(at)); return; }
-            stop();
+            live[0] = false;
             step(1);
             if (done != null) done();
         };
-        t.Start();
-        return stop;
+        Thread beat = new Thread((ThreadStart)delegate
+        {
+            while (live[0])
+            {
+                if (DwmFlush() != 0) Thread.Sleep(8);   // 모니터가 화면을 새로 그리는 때에 맞춰 한 번씩만 옮긴다
+                if (live[0] && Interlocked.Exchange(ref busy[0], 1) == 0) ui.Post(tick, null);
+            }
+        });
+        beat.IsBackground = true;
+        beat.Start();
+        return delegate { live[0] = false; };
     }
 }
 
@@ -544,6 +560,8 @@ public class Deck : Panel
         }
     }
 
+    public void Hold(bool on) { foreach (Panel g in grips) g.Enabled = !on; }
+
     /// <summary>좌우로 c개를 두는 데 드는 폭.</summary>
     public static int Need(int c) { return Slim * c + 6 * (c - 1); }
 
@@ -625,7 +643,7 @@ public class Deck : Panel
         if (coming.Count > 0)
         {
             int all = push = Width;
-            stop = Motion.Run(340, delegate(double a)
+            stop = Motion.Run(460, delegate(double a)
             {
                 int was = push;
                 push = (int)(all * (1 - a));
@@ -847,7 +865,7 @@ public class DeskForm : Form
         Paint2();
 
         Grip.SplitterMoved += delegate { if (!applying && Side.Visible) { int w = (int)Math.Round(Side.Width / Native.Scale(this)); if (cols > 2) broad = Deck.Keep(w, Deck.Pair, 3600); else if (cols == 2) wide = Deck.Keep(w, Deck.Pair, 2400); else sideWidth = Limit(w); Fit(); Tell(); } };
-        Resize += delegate { Land(); Fit(); Cover(); };
+        Resize += delegate { Land(); Fit(); Cover(); Span(); };
         Desk.KeyDown += OnKey;
         Desk.Resize += delegate { Video(); };
         Desk.Move += delegate { Video(); };
@@ -903,8 +921,127 @@ public class DeskForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        bool held = Held();
+        if (held && m.Msg == 0x0112)   // 제목 줄을 끌거나 두 번 누르기, 가장자리 끌기, 최대화 단추
+        {
+            int c = (int)(m.WParam.ToInt64() & 0xFFF0);
+            if (c == 0xF010 || c == 0xF000 || (c == 0xF030 && !homeMax) || (c == 0xF120 && WindowState == FormWindowState.Maximized)) return;
+        }
+        if (held && m.Msg == 0x0046 && !homeMax)   // Win+화살표나 다른 프로그램이 옮기려 할 때. -32000은 최소화다
+        {
+            int flags = Marshal.ReadInt32(m.LParam, IntPtr.Size * 2 + 16);
+            if ((flags & 3) != 3 && Marshal.ReadInt32(m.LParam, IntPtr.Size * 2) > -30000)
+            {
+                int[] to = { home.X, home.Y, home.Width, home.Height };
+                for (int i = 0; i < 4; i++) Marshal.WriteInt32(m.LParam, IntPtr.Size * 2 + i * 4, to[i]);
+            }
+        }
         base.WndProc(ref m);
         if (m.Msg == 0x02E0) BeginInvoke((Action)Fit);   // 배율이 다른 모니터로 옮겼을 때
+        if (held && m.Msg == 0x0005 && m.WParam.ToInt64() == (homeMax ? 0 : 2)) BeginInvoke((Action)Return);
+        if (locked && m.Msg == 0x007E) { back.Stop(); back.Start(); }   // 모니터가 꺼졌다 켜지면 Windows가 창을 흩어 놓는다
+    }
+
+    // ── 창 자리와 잠금 ──
+    bool locked, homeMax, letting;
+    Rectangle home;
+    readonly System.Windows.Forms.Timer back = new System.Windows.Forms.Timer();
+    static readonly string LockFile = Path.Combine(Data, "lock.txt");
+
+    /// <summary>잠근 자리를 지켜야 하는 때인지. 그 모니터가 없으면 다른 곳에 놓이게 둔다.</summary>
+    bool Held()
+    {
+        if (!locked || letting || spot == null || spot.Full || cinema != null) return false;
+        foreach (Screen s in Screen.AllScreens) { Rectangle i = Rectangle.Intersect(s.WorkingArea, home); if (i.Width >= 200 && i.Height >= 150) return true; }
+        return false;
+    }
+
+    void Return()
+    {
+        if (!Held() || WindowState == FormWindowState.Minimized) return;
+        letting = true;
+        if (homeMax)
+        {
+            if (Screen.FromControl(this).DeviceName != Screen.FromRectangle(home).DeviceName) { WindowState = FormWindowState.Normal; Bounds = home; }
+            WindowState = FormWindowState.Maximized;
+        }
+        else { WindowState = FormWindowState.Normal; Bounds = home; }
+        letting = false;
+        Where();
+    }
+
+    /// <summary>적어 둔 잠금을 읽는다. 없으면 잠그지 않은 것이다.</summary>
+    void LoadLock()
+    {
+        back.Interval = 1500;
+        back.Tick += delegate { back.Stop(); Return(); };
+        try
+        {
+            if (!File.Exists(LockFile)) return;
+            string line = File.ReadAllText(LockFile).Trim();
+            string[] t = line.Split(',');
+            Rectangle r = new Rectangle(int.Parse(t[0]), int.Parse(t[1]), int.Parse(t[2]), int.Parse(t[3]));
+            bool max = t[4] == "1";
+            Spot.Load(this, line);
+            home = r; homeMax = max; locked = true;
+        }
+        catch (Exception x) { Log("잠근 자리를 읽지 못했습니다: " + x.Message); }
+    }
+
+    void Lock(bool on)
+    {
+        try
+        {
+            if (on)
+            {
+                string line = spot.Save();
+                string[] t = line.Split(',');
+                Directory.CreateDirectory(Data);
+                File.WriteAllText(LockFile, line);
+                home = new Rectangle(int.Parse(t[0]), int.Parse(t[1]), int.Parse(t[2]), int.Parse(t[3]));
+                homeMax = t[4] == "1";
+            }
+            else File.Delete(LockFile);
+            locked = on;
+        }
+        catch (Exception x) { Log("창을 잠그지 못했습니다: " + x.Message); }
+        Hold();
+        Where();
+    }
+
+    /// <summary>잠그면 옆 칸의 경계선도 끌리지 않는다.</summary>
+    void Hold() { Grip.Enabled = !locked; Side.Hold(locked); }
+
+    /// <summary>지금 모니터의 작업 영역에서 left%부터 width%만큼을 쓴다.</summary>
+    void Place(double left, double width)
+    {
+        if (locked || spot.Full || cinema != null) return;
+        if (width >= 99.5) { WindowState = FormWindowState.Maximized; Where(); return; }
+        Rectangle w = Screen.FromControl(this).WorkingArea;
+        int x = w.X + (int)Math.Round(w.Width * left / 100), r = w.X + (int)Math.Round(w.Width * (left + width) / 100);
+        WindowState = FormWindowState.Normal;
+        Bounds = new Rectangle(x, w.Y, r - x, w.Height);
+        Rectangle b = Bounds, e = Native.Seen(this);
+        Bounds = new Rectangle(x - (e.X - b.X), w.Y - (e.Y - b.Y), r - x + b.Width - e.Width, w.Height + b.Height - e.Height);
+        Where();
+    }
+
+    void Where()
+    {
+        if (WindowState == FormWindowState.Minimized) return;
+        Screen s = Screen.FromControl(this);
+        Rectangle w = s.WorkingArea, e = Native.Seen(this);
+        bool max = WindowState == FormWindowState.Maximized;
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["left"] = max ? 0 : Math.Round(100.0 * (e.X - w.X) / w.Width, 1);
+        d["width"] = max ? 100 : Math.Round(100.0 * e.Width / w.Width, 1);
+        d["top"] = max ? 0 : Math.Round(100.0 * (e.Y - w.Y) / w.Height, 1);
+        d["height"] = max ? 100 : Math.Round(100.0 * e.Height / w.Height, 1);
+        d["min"] = (int)Math.Ceiling(100.0 * MinimumSize.Width / w.Width);
+        d["w"] = s.Bounds.Width;
+        d["h"] = s.Bounds.Height;
+        d["locked"] = locked;
+        Send("spot", d);
     }
 
     static bool Live(Site x) { return x.View != null && x.View.CoreWebView2 != null; }
@@ -965,20 +1102,20 @@ public class DeskForm : Form
         if (main.Count > 0)
         {
             bool fresh = !Side.Visible;
-            if (fresh && glide) Glide();
+            if (fresh && glide) { Rectangle was = Desk.Bounds; Desk.Dock = DockStyle.None; Desk.Bounds = was; }   // Dock을 풀면 처음 만든 크기(0)로 돌아가므로 지금 크기를 다시 준다. 옆 칸이 다 들어올 때까지 화면은 그대로 두고, 카드만 먼저 비켜 선다
             SuspendLayout();   // 둘이 따로 나타나면 폭이 두 번 바뀐다
             Side.Visible = Grip.Visible = true;
             ResumeLayout(true);
             Side.Set(main, mode, glide && !fresh);
             if (fresh && glide) Slide(true);
         }
-        else if (Side.Visible && glide && mine) { Glide(); Slide(false); }
+        else if (Side.Visible && glide && mine) Slide(false);
         else { Side.Visible = Grip.Visible = false; Side.Set(main, mode, false); }
         if (away.Count == 0 && Extra != null && Extra.Visible) { Extra.Spot.Set(false); Extra.Hide(); Extra.Deck.Set(away, mode2, false); Cover(); }
         foreach (Site x in Sites)
         {
             x.Move.Text = x.Away ? "합치기" : "새 창";
-            if (x.Open && x.View == null && env != null) Load2(x);
+            if (x.Open && x.View == null && env != null) { if (glide) Later(x); else Load2(x); }   // 사이트를 여는 일이 움직임을 끊지 않게 한다
             if (!Live(x)) continue;
             x.View.CoreWebView2.IsMuted = !x.Open;
             if (!x.Open) Pause(x);
@@ -987,33 +1124,65 @@ public class DeskForm : Form
 
     bool ready;       // 켤 때 한꺼번에 여는 칸은 밀어 넣지 않는다
     Action land;      // 옆 칸이 움직이는 동안에만 있다. 부르면 바로 끝자리에 놓는다
-    void Land() { Action a = land; land = null; if (a != null) a(); }
+    Action go;        // 화면이 카드를 옮길 채비를 마치면 부른다. 둘이 같은 때에 떠난다
+    bool outgoing;
+    void Land() { Action a = land; land = null; go = null; if (a != null) a(); }
 
-    /// <summary>화면 폭이 곧 바뀐다고 알린다. 카드가 새 자리로 미끄러져 간다.</summary>
-    void Glide() { if (Desk.CoreWebView2 != null) Desk.CoreWebView2.PostWebMessageAsJson("{\"glide\":true}"); }
+    void Later(Site x)
+    {
+        System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+        t.Interval = 650;
+        t.Tick += delegate { t.Dispose(); if (!closed && x.Open && x.View == null && env != null) Load2(x); };
+        t.Start();
+    }
+
+    /// <summary>배경 그림이 창 전체에 맞춰 걸리게 한다. 옆 칸을 여닫아도 그림이 움직이지 않는다.</summary>
+    void Span()
+    {
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["w"] = ClientSize.Width;
+        d["x"] = Desk.Left;
+        Send("span", d);
+    }
 
     /// <summary>옆 칸을 창 끝에서 밀어 넣거나 밀어낸다. 그동안 나머지 자리는 그대로 두어 매번 다시 그리지 않게 한다.</summary>
     void Slide(bool show)
     {
         bool left = Side.Dock == DockStyle.Left;
         Rectangle at = Side.Bounds;
-        int gone = left ? -at.Width : ClientSize.Width, from = show ? gone : at.X, to = show ? at.X : gone;
-        foreach (Site v in Over()) v.Box.Visible = false;   // 카드가 멎으면 새 자리에 다시 얹는다
+        int gone = left ? -at.Width - Grip.Width : ClientSize.Width + Grip.Width, from = show ? gone : at.X, to = show ? at.X : gone;
+        const int ms = 520;
+        foreach (Site v in Over()) if (!(v is Web) || v.Id == "card") v.Box.Visible = false;   // 카드가 멎으면 새 자리에 다시 얹는다. 색인으로 연 사이트는 그대로 둔다
         SuspendLayout();
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["show"] = show;
+        d["px"] = at.Width + Grip.Width;
+        d["left"] = left;
+        d["ms"] = ms;
+        Send("slide", d);
         if (!show) Desk.Bounds = ClientRectangle;   // 밑에서 먼저 넓어지고, 옆 칸이 그 위를 지나 나간다
         Grip.BringToFront();
         Side.BringToFront();
         Action<double> put = delegate(double a) { Side.Left = from + (int)((to - from) * a); Grip.Left = left ? Side.Right : Side.Left - Grip.Width; };
         put(0);
-        Action stop = Motion.Run(show ? 380 : 300, put, Land);
+        outgoing = !show;
+        Action stop = delegate { };
+        System.Windows.Forms.Timer late = new System.Windows.Forms.Timer();
+        go = delegate { go = null; late.Dispose(); stop = Motion.Run(ms, put, Land); };
+        late.Interval = 450;   // 화면이 바빠 답이 늦으면 먼저 떠난다
+        late.Tick += delegate { if (go != null) go(); };
+        late.Start();
         land = delegate
         {
+            late.Dispose();
             stop();
+            Desk.Dock = DockStyle.Fill;
             Side.Visible = Grip.Visible = show;
             if (!show) Side.Set(new List<Site>(), mode, false);
             Grip.SendToBack();
             Side.SendToBack();   // 자리를 잡는 차례를 처음대로
             ResumeLayout(true);
+            Span();
             Video();
         };
     }
@@ -1093,7 +1262,13 @@ public class DeskForm : Form
     /// <summary>고른 영상 사이트를 카드 자리에 맞춰 얹고, 나머지는 감추고 멈춘다.</summary>
     void Video()
     {
-        if (cinema != null || land != null) return;   // 움직임이 끝나면 다시 부른다
+        if (cinema != null) return;
+        if (land != null)   // 나머지는 움직임이 끝나면 다시 부른다. 나가는 옆 칸 밑에서는 사이트가 먼저 넓어진다
+        {
+            if (!outgoing) return;
+            foreach (Web w in webs.Values) if (w.Id != "card" && w.Show && w.Area.Width > 0) w.Box.Bounds = new Rectangle(Desk.Left + w.Area.X, Desk.Top + w.Area.Y, w.Area.Width, w.Area.Height);
+            return;
+        }
         foreach (Site v in Videos)
         {
             if (v.Open && area.Width > 0) v.Box.Bounds = new Rectangle(Desk.Left + area.X, Desk.Top + area.Y, area.Width, area.Height);
@@ -1177,6 +1352,7 @@ public class DeskForm : Form
         d["title"] = c.DocumentTitle;
         d["place"] = w.Place();
         d["back"] = c.CanGoBack;
+        d["url"] = c.Source;
         Send("web", d);
     }
 
@@ -1251,13 +1427,14 @@ public class DeskForm : Form
         catch (Exception) { }
     }
 
-    void Do(string id, string act)
+    void Do(string id, string act, string url)
     {
         Web w;
         if (!webs.TryGetValue(id ?? "", out w)) return;
         if (act == "browser") Away2(w);
         if (act == "window") { webs.Remove(id); PopOut(w); }
         if (!Live(w)) return;
+        if (act == "go" && Web.Good(url)) { w.Home = url; w.View.CoreWebView2.Navigate(url); }
         if (act == "back" && w.View.CanGoBack) w.View.GoBack();
         if (act == "reload") w.View.Reload();
         if (act == "again") Again(w);
@@ -1573,7 +1750,21 @@ public class DeskForm : Form
         every1.AddRange(Sites);
         foreach (ViewForm f in outs) every1.Add(f.Web);
         foreach (Site x in every1) if (Live(x))
+        {
             x.View.CoreWebView2.Profile.PreferredColorScheme = dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
+            if (x is Web) Deepen((Web)x);
+        }
+    }
+
+    bool deep = true;   // 어두운 화면이 없는 사이트도 어둡게 그린다
+    async void Deepen(Web w)
+    {
+        try
+        {
+            w.View.DefaultBackgroundColor = Color.White;   // 바탕색을 적지 않은 사이트는 흰 종이를 바란다
+            await w.View.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.setAutoDarkModeOverride", dark && deep ? "{\"enabled\":true}" : "{}");
+        }
+        catch (Exception) { }   // 여는 사이에 닫았거나, 옛 WebView2라 이 기능이 없다
     }
 
     void OnKey(object s, KeyEventArgs e)
@@ -1708,12 +1899,20 @@ public class DeskForm : Form
         if (m == null) return;
         object v;
         string op = m.TryGetValue("op", out v) ? v as string : null;
-        if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; Paint2(); try { File.WriteAllText(Path.Combine(Data, "look.txt"), dark ? "dark" : "light"); } catch (Exception) { } }
+        if (op == "slid" && go != null) go();
+        if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; if (m.TryGetValue("deep", out v) && v is bool) deep = (bool)v; Paint2(); try { File.WriteAllText(Path.Combine(Data, "look.txt"), dark ? "dark" : "light"); } catch (Exception) { } }
         if (op == "offline") Task.Run((Func<bool>)EnsureServer);
-        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); Send("app", Assembly.GetExecutingAssembly().GetName().Version.ToString(3)); }
+        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); Send("app", Assembly.GetExecutingAssembly().GetName().Version.ToString(3)); Span(); }
         if (op == "web-clear") { foreach (Web w0 in new List<Web>(webs.Values)) Drop(w0); webs.Clear(); }   // 화면을 새로 읽었다
-        if (op == "web-do") Do(m.TryGetValue("id", out v) ? v as string : null, m.TryGetValue("act", out v) ? v as string : null);
+        if (op == "web-do") Do(m.TryGetValue("id", out v) ? v as string : null, m.TryGetValue("act", out v) ? v as string : null, m.TryGetValue("url", out v) ? v as string : null);
         if (op == "web-win") Alone(m.TryGetValue("url", out v) ? v as string : null);
+        if (op == "spot")
+        {
+            object from, much;
+            if (m.TryGetValue("lock", out from) && from is bool) Lock((bool)from);
+            else if (m.TryGetValue("left", out from) && m.TryGetValue("width", out much)) Place(Convert.ToDouble(from), Convert.ToDouble(much));
+            else { Hold(); Where(); }
+        }
         if (op == "full") Full(m.TryGetValue("on", out v) && v is bool && (bool)v);
         if (op == "close-app") BeginInvoke((Action)Close);
         if (op == "shell" && m.TryGetValue("name", out v))
@@ -1839,6 +2038,7 @@ public class DeskForm : Form
         WindowState = FormWindowState.Maximized;
         try { Spot.Load(this, File.ReadAllText(Path.Combine(Data, "window.txt")).Trim()); }
         catch (Exception) { }   // 처음 켰으면 기본 자리로 연다
+        LoadLock();
     }
 
     void SaveBounds()

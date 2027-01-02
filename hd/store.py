@@ -17,7 +17,7 @@ DEFAULTS = {
         "threads": {"keywords": ["전자책", "오디오북", "세계문학"], "accounts": [], "side": "right", "width": 460, "every": 600, "open": ["threads", "gemini"], "shares": {"threads": 55, "gemini": 50}},
         "pages": {"list": [], "now": "", "every": 600},
         "remind": {"event": 10, "ai": True},
-        "mirror": "", "recent": None, "sites": "in",
+        "mirror": "", "recent": None, "sites": "in", "deep": True,
         "bg": {"files": [], "now": "", "daily": False, "dim": 10, "glass": 62},
     },
     "bookmarks": {"tabs": [{"id": "t%d" % i, "name": n, "items": []} for i, n in
@@ -26,6 +26,7 @@ DEFAULTS = {
     "subs": {"subs": []},
     "usage": {},
     "events": {"events": [], "kinds": {}},
+    "marks": {"marks": []},
 }
 REV = 8
 NAMES = tuple(DEFAULTS)

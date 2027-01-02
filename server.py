@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from hd import VERSION, store
-from hd import cal, claudelink, dock, recent, sensors, shortcuts, system, usage, weather
+from hd import cal, claudelink, dock, marks, recent, sensors, shortcuts, system, usage, weather
 
 PORT = int(os.environ.get("HOMEDESK_PORT", "5077"))
 WEB = Path(__file__).resolve().parent / "web"
@@ -153,6 +153,8 @@ def set_settings(q):
             s["kinds"] = [{"id": str(k.get("id") or store.new_id())[:20], "name": str(k["name"]).strip()[:20] or "종류", "color": color(k.get("color")), "words": words(k.get("words", []))} for k in q["kinds"][:12]]
         if q.get("sites") in shortcuts.PLACES:
             s["sites"] = q["sites"]
+        if "deep" in q:
+            s["deep"] = bool(q["deep"])
         if "remind" in q:
             r = q["remind"]
             s["remind"] = {"event": int(num(r.get("event", 10), -1, 120)), "ai": bool(r.get("ai"))}
@@ -482,7 +484,7 @@ def dock_threads(q):
 
 
 GETS = {
-    "state": lambda q: {"settings": public_settings(), "bookmarks": store.load("bookmarks"), "notes": store.load("notes"), "subs": store.load("subs"),
+    "state": lambda q: {"settings": public_settings(), "bookmarks": store.load("bookmarks"), "notes": store.load("notes"), "subs": store.load("subs"), "marks": store.load("marks")["marks"],
                         "version": VERSION, "pending": shortcuts.pending()},
     "bookmarks": lambda q: {"bookmarks": store.load("bookmarks"), "pending": shortcuts.pending()},
     "weather": lambda q: weather.forecast(num(q["lat"], -90, 90), num(q["lon"], -180, 180)),
@@ -492,12 +494,12 @@ GETS = {
     "usage": lambda q: usage.overview(),
     "claude": lambda q: dict(claudelink.status(), **usage.sources()),
     "system": lambda q: dict(system.usage(), **sensors.read()), "autostart": lambda q: autostart(),
-    "recent": lambda q: recent.overview(), "backup": lambda q: backup(),
+    "recent": lambda q: recent.overview(), "backup": lambda q: backup(), "marks": marks.sources,
     "scan": lambda q: shortcuts.scan("start" if q.get("where") == "start" else "desktop"),
 }
 POSTS = {
     "settings": set_settings, "calendars": calendars, "events": events, "autostart": autostart, "notes": notes, "subs": subs, "bookmarks": shortcuts.edit,
-    "launch": launch, "site": site, "recent": recent.launch, "recent/folders": recent.folders, "pages": pages, "backup": backup, "dock": dock_threads, "background": background, "pick": lambda q: {"path": shortcuts.pick_file(bool(q.get("folder")))},
+    "launch": launch, "site": site, "marks": marks.edit, "recent": recent.launch, "recent/folders": recent.folders, "pages": pages, "backup": backup, "dock": dock_threads, "background": background, "pick": lambda q: {"path": shortcuts.pick_file(bool(q.get("folder")))},
     "usage/parse": lambda q: usage.parse_paste(str(q.get("text", ""))[:200000]), "usage": save_usage,
     "claude": lambda q: dict(claudelink.connect() if q.get("on") else claudelink.disconnect(), **usage.sources()),
 }
