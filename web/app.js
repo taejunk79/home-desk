@@ -24,6 +24,32 @@ async function api(path, body) {
 const say = (e) => toast(e instanceof TypeError ? '서버에 연결하지 못했습니다' : e.message);
 const run = (fn) => Promise.resolve().then(fn).catch(say);
 
+/* ── 움직임 ── 처음 켤 때 카드가 차례로 떠오르고, 옆 칸을 여닫아 폭이 바뀌면 카드가 새 자리로 미끄러진다.
+   Windows나 Mac의 설정에서 움직임을 줄였으면 바로 바뀐다 */
+const EASE = 'cubic-bezier(.32,.72,0,1)', still = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+const cardsNow = () => $$('#grid .card').filter((c) => !c.hidden);
+let moving = 0, spots = new Map(), spotY = 0, spotW = 0, glideBy = 0, press = null;
+const mark = () => { if (!moving) spots = new Map(cardsNow().map((c) => [c, c.getBoundingClientRect()])), spotY = scrollY, spotW = innerWidth; };
+/* 움직이는 동안에는 자리를 재지 않는다. 다 멎으면 영상 자리와 색인 이음새를 다시 맞춘다 */
+async function move(list) { if (!list.length) return; moving++; placeVideo(); await Promise.allSettled(list.map(([el, from, o]) => el.animate([from, { opacity: 1, transform: 'none' }], { easing: EASE, fill: 'backwards', ...o }).finished)); if (!--moving) { mark(); seam(); placeVideo(); } }
+function reveal() {
+  const r = document.documentElement; if (!r.classList.contains('boot')) return;
+  if (document.hidden) { document.addEventListener('visibilitychange', reveal, { once: true }); return; }
+  const fits = r.scrollHeight <= innerHeight; r.classList.remove('boot'); if (still()) return mark(); if (fits) r.style.overflow = 'hidden';   // 떠오르는 동안 스크롤 막대가 비치지 않게
+  const L = cardsNow().map((c) => [c, c.getBoundingClientRect()]).sort((a, b) => a[1].top + a[1].left * .6 - b[1].top - b[1].left * .6);
+  move([[$('.top'), { opacity: 0, transform: 'translateY(-10px)' }, { duration: 500 }], ...L.map(([c], i) => [c, { opacity: 0, transform: 'translateY(26px) scale(.96)' }, { duration: 620, delay: 40 + i * 38 }])]).then(() => { r.style.overflow = ''; });
+}
+function glide() {
+  if (still() || Date.now() > glideBy || S.lay || document.hidden) return; const L = [];
+  for (const [c, a] of spots) { const b = c.getBoundingClientRect(), z = +(c.style.zoom || 1); if (!a.width || !b.width || Math.abs(a.width - b.width) + Math.abs(a.left - b.left) < 2) continue; const w = a.width / b.width, h = a.height / b.height;
+    if (Math.min(w, h) < .7 || Math.max(w, h) > 1.45) { L.push([c, { opacity: 0, transform: 'translateY(18px) scale(.98)' }, { duration: 420 }]); continue; }   // 배치가 크게 바뀌면 글자가 찌그러지므로 제자리에서 떠오른다
+    c.style.transformOrigin = '0 0'; L.push([c, { transform: `translate(${(a.left - b.left) / z}px,${(a.top + spotY - b.top - scrollY) / z}px) scale(${w},${h})` }, { duration: 420 }]); }
+  if (L.length && Math.abs(innerWidth - spotW) > 40) { glideBy = 0; move(L).then(() => L.forEach(([c]) => { c.style.transformOrigin = ''; })); }
+}
+let markT; addEventListener('resize', () => { glide(); clearTimeout(markT); markT = setTimeout(mark, 250); });
+addEventListener('pointerdown', (e) => { press = [e.clientX, e.clientY, Date.now()]; }, true); addEventListener('keydown', () => { press = null; }, true);
+const bounce = (id) => { const i = $(`.tile[data-id="${id}"] i,.qk>button[data-id="${id}"] i`); if (i && !still()) i.animate([{ transform: 'none' }, { transform: 'scale(1.18)', offset: .3 }, { transform: 'scale(.96)', offset: .62 }, { transform: 'none' }], { duration: 480, easing: 'ease-in-out' }); };
+
 /* ── 그림 기호 ── */
 const IC = { clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', weather: '<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.500 4.300 4.300 0 0 0 7 18z"/>', bm: '<path d="M6 4h12v16l-6-4-6 4z"/>', cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', sto: '<rect x="4" y="5" width="16" height="6" rx="1.500"/><rect x="4" y="13" width="16" height="6" rx="1.500"/><path d="M8 8h.01M8 16h.01"/>', ai: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="3"/>', memo: '<path d="M6 4h9l4 4v12H6z"/><path d="M9 12h6M9 16h4"/>', th: '<path d="M5 6h14v10h-7l-4 3v-3H5z"/>', res: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', vid: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>' };
 $$('.card .hd').forEach((h) => h.insertAdjacentHTML('afterbegin', `<span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24">${IC[h.closest('.card').dataset.card]}</svg></span>`));
@@ -144,7 +170,7 @@ function bookmarks() {
 }
 const findItem = (id) => [...S.bm.tabs.flatMap((t) => t.items), ...S.bm.quick].find((i) => i.id === id);
 function openSite(u) { if (/^https?:\/\//i.test(u)) window.open(u, '_blank', 'noopener,noreferrer'); }
-async function go(id) { const i = findItem(id); if (!i) return; if (i.kind === 'web') return openSite(i.url); tell({ op: 'launching' }); const r = await api('launch', { id }); tell({ op: 'launched', exe: r.exe || [] }); toast(i.name + ' 실행'); }
+async function go(id) { const i = findItem(id); if (!i) return; bounce(id); if (i.kind === 'web') return openSite(i.url); tell({ op: 'launching' }); const r = await api('launch', { id }); tell({ op: 'launched', exe: r.exe || [] }); toast(i.name + ' 실행'); }
 async function bm(body) {
   const d = await api('bookmarks', body); S.bm = d.bookmarks;
   if (body.op === 'add_tab') S.tab = S.bm.tabs.findIndex((t) => t.id === d.tab);
@@ -172,7 +198,7 @@ const dlg = $('#dlg'); let onSubmit = null, dirty = null;
 function sheet(title, body, foot, submit, wide) {
   dlg.className = wide ? 'wide' : ''; onSubmit = submit; dirty = null;
   dlg.innerHTML = `<form novalidate style="display:contents"><div class="dh"><h2>${esc(title)}</h2><button type="button" data-act="close" aria-label="닫기">×</button></div><div class="db">${body}</div>${foot ? `<div class="df">${foot}</div>` : ''}</form>`;
-  if (!dlg.open) dlg.showModal(); const f = $('[autofocus]', dlg); if (f) f.focus();
+  if (!dlg.open) { dlg.showModal(); const at = press && Date.now() - press[2] < 4000; dlg.style.transformOrigin = at ? `${press[0] - (innerWidth - dlg.offsetWidth) / 2}px ${press[1] - (innerHeight - dlg.offsetHeight) / 2}px` : ''; } const f = $('[autofocus]', dlg); if (f) f.focus();
 }
 const close = () => { if (dirty && dirty() && !confirm('저장하지 않은 내용이 있습니다. 닫을까요?')) return; dirty = null; dlg.close(); };
 dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
@@ -425,7 +451,7 @@ const tell = (m) => { if (HOST) HOST.postMessage(m); };
 const pn = () => { const t = S.set.threads; return { ...t, side: t.side || 'right', width: t.width || 460, wide: t.wide || 900, broad: t.broad || 1618, open: Array.isArray(t.open) ? t.open : t.open === false ? [] : ['threads', 'gemini'], away: t.away || [], layout: t.layout || 'stack', layout2: t.layout2 || 'stack', cuts: t.cuts || [50, 50, 50, 50], shares: { threads: 55, gemini: 50, ...t.shares } }; };
 /* change: 방금 고른 것. 창 프로그램이 화면에 들어가는지 보고, 안 되면 까닭을 알린 뒤 그대로 둔다. 정해진 배치는 창 프로그램이 돌려주어 그때 저장한다 */
 function pane(k, url, change) { const t = { ...pn(), ...change }, m = { op: 'threads', side: t.side, width: t.width, wide: t.wide, broad: t.broad, open: t.open, away: t.away, layout: t.layout, layout2: t.layout2, cuts: t.cuts, shares: t.shares, every: t.every ?? 600 }; if (change) m.ask = true; if (url) { m.pane = k; m.url = url; } tell(m); }
-if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), ...t }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
+if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), ...t }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } if (d.glide) { glideBy = Date.now() + 700; glide(); } if (d.bye && !still()) document.body.animate({ opacity: [1, 0], transform: ['none', 'scale(.96)'] }, { duration: 200, easing: 'ease-in', fill: 'forwards' }); if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
 /* 아래 막대: 전체 화면이라 Windows 작업 표시줄이 가려질 때만 나온다 */
 /* 막대를 Windows 작업 표시줄이 있던 높이에 맞춘다. 그러면 다른 프로그램을 최대화해도 막대가 그대로 보인다 */
 const strip = () => { const h = screen.height - screen.availHeight; document.documentElement.style.setProperty('--strip', h >= 40 && h <= 110 ? `${h - 10}px` : '2.7rem'); };
@@ -441,14 +467,14 @@ addEventListener('online', net); addEventListener('offline', net);
 let vlast = '';
 function placeVideo() {
   if (!HOST || !S.set) return; const k = S.set.off.includes('vid') ? '' : S.set.video, b = $('#vid').getBoundingClientRect();
-  const over = $$('.pop').some((p) => { if (p.hidden) return false; const q = p.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
-  const m = { op: 'video', site: k || '', show: !!b.width && !dlg.open && !S.lay && !over, x: Math.round(b.left * devicePixelRatio), y: Math.round(b.top * devicePixelRatio), w: Math.round(b.width * devicePixelRatio), h: Math.round(b.height * devicePixelRatio) }, t = JSON.stringify(m);
-  if (t !== vlast) { vlast = t; tell(m); }
+  const gone = (x) => getComputedStyle(x).display === 'none', over = $$('.pop').some((p) => { if (gone(p)) return false; const q = p.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
+  const m = { op: 'video', site: k || '', show: !!b.width && gone(dlg) && !S.lay && !over && !moving, x: Math.round(b.left * devicePixelRatio), y: Math.round(b.top * devicePixelRatio), w: Math.round(b.width * devicePixelRatio), h: Math.round(b.height * devicePixelRatio) }, t = JSON.stringify(m);
+  if (t !== vlast) { vlast = t; tell(m); } if (k && m.show) $('#vid').classList.add('up');
 }
 function video() {
   const k = HOST ? S.set.video : ''; $('#vid-back').hidden = !k;
   $('#vid-tabs').innerHTML = VIDS.map(([a, n]) => `<button data-act="vid" data-k="${a}" class="${a === k ? 'on' : ''}" aria-pressed="${a === k}">${n}</button>`).join('') + (k ? '<button data-act="vid" data-k="">끄기</button>' : '');
-  $('#vid').innerHTML = k ? '<p>여는 중입니다…</p>' : `<div class="vpick">${VIDS.map(([a, n]) => `<button data-act="vid" data-k="${a}" class="${a}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>${n}</button>`).join('')}</div>`; placeVideo();
+  $('#vid').classList.remove('up'); $('#vid').innerHTML = k ? '<p>여는 중입니다…</p>' : `<div class="vpick">${VIDS.map(([a, n]) => `<button data-act="vid" data-k="${a}" class="${a}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>${n}</button>`).join('')}</div>`; placeVideo();
 }
 function showPane(k) { const t = pn(); if (!HOST) return popup(PANES.find((p) => p[0] === k)[2], k); pane('', '', { open: t.open.includes(k) ? t.open.filter((x) => x !== k) : [...t.open, k] }); }
 const STACK = [['stack', '위아래'], ['grid', '2열'], ['row', '나란히']];
@@ -599,7 +625,7 @@ const saveLayout = () => run(() => api('settings', { pos: S.set.pos, off: S.set.
 function layout() {
   const p = P(), g = $('#grid'); const W = WIDE(); g.classList.toggle('cu', S.lay || !!S.set.pos);
   $$('.card', g).forEach((c) => { const k = c.dataset.card; c.style.setProperty('--a', p[k].join('/')); c.style.setProperty('--w', W[k].join('/')); c.hidden = S.set.off.includes(k); });
-  fitCards(); placeVideo(); if (S.sys) drawPC(); $('#laybtn').textContent = S.lay ? '편집 완료' : '카드 편집'; $('#laybtn').classList.toggle('blue', S.lay); $('#laybar').hidden = !S.lay;
+  fitCards(); placeVideo(); mark(); if (S.sys) drawPC(); $('#laybtn').textContent = S.lay ? '편집 완료' : '카드 편집'; $('#laybtn').classList.toggle('blue', S.lay); $('#laybar').hidden = !S.lay;
   if (!S.lay) { $$('.ov', g).forEach((o) => o.remove()); return; }
   $('#laybar').innerHTML = '<b style="font-weight:500">카드를 끌면 놓일 자리가 점선으로 보입니다. 다른 카드의 가운데에 놓으면 자리를 바꾸고, 가장자리에 놓으면 그쪽에 끼워 넣습니다. 파란 손잡이를 끌면 그 카드만 크기가 바뀌고, Shift를 누른 채 끌면 맞닿은 카드도 함께 바뀝니다.</b>' + S.set.off.map((k) => `<button class="b" data-act="lay-show" data-k="${k}">${NAMES[k]} 다시 표시</button>`).join('') + '<span style="flex:1"></span><button class="b" data-act="lay-reset">처음 배치로</button>';
   for (const k in p) {
@@ -702,12 +728,14 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { be
 /* 비·눈은 이 창을 보고 있을 때만 움직인다 */
 const calm = () => document.documentElement.classList.toggle('calm', !document.hasFocus()); addEventListener('focus', calm); addEventListener('blur', calm); calm();
 
+setTimeout(reveal, 3000);   // 자료를 읽지 못해도 화면은 나온다
 run(async () => {
   beat(); setInterval(beat, 4000); new ResizeObserver(fitDrives).observe($('#sto')); const cards = new ResizeObserver(() => { fitCards(); seam(); }); $$('.card').forEach((c) => cards.observe(c));
   const watch = (q, size, draw) => { let was = ''; new ResizeObserver(() => { if (!S.set) return; const m = open2(q, ...size); if (m !== was) { was = m; draw(); } }).observe($(q).closest('.index')); };
   watch('#wx', [46, 16], drawWx); watch('#ai-page', [34, 25], drawAI);
   const d = await api('state'); S.set = d.settings; S.bm = d.bookmarks; S.notes = d.notes.notes; S.subs = d.subs.subs; S.version = d.version;
   named(); depth(); theme(S.set.theme); backdrop(); layout(); clock(); bookmarks(); threads(); video(); memos(); drawAI(); bmDrag(); layDrag(); if (HOST) { pane(); net(); $('#fullbtn').hidden = false; if (S.set.full) tell({ op: 'full', on: true }); } if (d.pending) icons();
+  reveal(); document.addEventListener('transitionend', (e) => { if (e.target.matches('dialog,.pop,.tray')) placeVideo(); });
   new ResizeObserver(placeVideo).observe($('#vid')); new MutationObserver(placeVideo).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] }); addEventListener('resize', placeVideo); document.addEventListener('scroll', placeVideo, true);
   weather(); calendar(); storage(); sys(); setTimeout(sys, 2500); setInterval(sys, 4000); loadUsage(); remind(); api('claude').then((c) => { claudeInfo = c; drawAI(); }).catch(() => {});
   let was = today(); setInterval(() => { clock(); remind(); placeVideo(); if (was !== today()) { if (S.day === was) { S.day = today(); S.month = S.day.slice(0, 7); } was = today(); backdrop(); memos(); drawAI(); calendar(); } }, 1000);

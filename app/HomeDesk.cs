@@ -22,7 +22,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: AssemblyTitle("Home Desk")]
 [assembly: AssemblyProduct("Home Desk")]
-[assembly: AssemblyVersion("2.11.0.0")]
+[assembly: AssemblyVersion("2.14.0.0")]
 
 static class Native
 {
@@ -45,6 +45,43 @@ static class Native
     {
         if (IsIconic(h)) ShowWindow(h, 9);
         SetForegroundWindow(h);
+    }
+}
+
+/// <summary>움직임. 빠르게 나와 부드럽게 멎는다. Windows 설정에서 애니메이션 효과를 껐으면 바로 끝낸다.</summary>
+public static class Motion
+{
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint n, out bool on, uint flags);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+
+    public static bool On
+    {
+        get { bool on; try { return SystemParametersInfo(0x1042, 0, out on, 0) && on; } catch (Exception) { return false; } }
+    }
+
+    public static double Ease(double t) { t = Math.Max(0, Math.Min(1, t)); return 1 - Math.Pow(1 - t, 4); }
+
+    /// <summary>ms 동안 step에 0에서 1까지를 넘긴다. 돌려준 것을 부르면 그 자리에서 멈춘다(done은 부르지 않는다).</summary>
+    public static Action Run(int ms, Action<double> step, Action done)
+    {
+        Stopwatch w = Stopwatch.StartNew();
+        System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+        bool live = true;
+        Action stop = delegate { if (!live) return; live = false; t.Dispose(); timeEndPeriod(1); };
+        timeBeginPeriod(1);   // 기본 간격으로는 움직임이 끊겨 보인다
+        t.Interval = 8;
+        t.Tick += delegate
+        {
+            if (!live) return;
+            double at = w.Elapsed.TotalMilliseconds / ms;
+            if (at < 1) { step(Ease(at)); return; }
+            stop();
+            step(1);
+            if (done != null) done();
+        };
+        t.Start();
+        return stop;
     }
 }
 
@@ -520,8 +557,27 @@ public class Deck : Panel
             + (cols == 1 && width >= Pair ? "2열로 바꾸거나, " : "창을 키우거나, ") + (away ? "다른 칸을 닫아 주세요." : "칸을 새 창으로 옮겨 주세요.");
     }
 
-    public void Set(List<Site> want, int mode)
+    readonly HashSet<Site> coming = new HashSet<Site>();   // 미끄러져 들어오는 칸
+    int push;
+    Action stop = delegate { };
+
+    /// <summary>enter: 새로 켠 칸을 오른쪽에서 밀어 넣을지.</summary>
+    public void Set(List<Site> want, int mode, bool enter)
     {
+        stop();
+        coming.Clear();
+        push = 0;
+        if (enter && On.Count > 0) foreach (Site x in want) if (!On.Contains(x)) coming.Add(x);
+        if (coming.Count > 0)
+        {
+            int all = push = Width;
+            stop = Motion.Run(340, delegate(double a)
+            {
+                int was = push;
+                push = (int)(all * (1 - a));
+                foreach (Site x in coming) if (x.Box.Parent == this) x.Box.Left += push - was;
+            }, delegate { coming.Clear(); push = 0; });
+        }
         foreach (Site x in On) if (!want.Contains(x) && x.Box.Parent == this) x.Box.Visible = false;
         On.Clear();
         On.AddRange(want);
@@ -552,7 +608,7 @@ public class Deck : Panel
         {
             On[i].Bar.Height = (int)(32 * k);
             On[i].Bar.Visible = true;
-            On[i].Box.Bounds = r[i];
+            On[i].Box.Bounds = coming.Contains(On[i]) ? new Rectangle(r[i].X + push, r[i].Y, r[i].Width, r[i].Height) : r[i];
             On[i].Box.Visible = true;
         }
         for (int i = 0; i < grips.Length; i++)
@@ -698,7 +754,6 @@ public class DeskForm : Form
         LoadBounds();
 
         wait.Text = "Home Desk를 여는 중입니다…";
-        wait.ForeColor = Color.Silver;
         wait.TextAlign = ContentAlignment.MiddleCenter;
         wait.Dock = DockStyle.Fill;
         Desk.Dock = DockStyle.Fill;
@@ -732,10 +787,11 @@ public class DeskForm : Form
         Controls.Add(Grip);
         Controls.Add(Side);
         SetSide("right");
+        try { dark = File.ReadAllText(Path.Combine(Data, "look.txt")).Trim() == "dark"; } catch (Exception) { }   // 지난번 밝기로 열어 번쩍이지 않게
         Paint2();
 
         Grip.SplitterMoved += delegate { if (!applying && Side.Visible) { int w = (int)Math.Round(Side.Width / Native.Scale(this)); if (cols > 2) broad = Deck.Keep(w, Deck.Pair, 3600); else if (cols == 2) wide = Deck.Keep(w, Deck.Pair, 2400); else sideWidth = Limit(w); Fit(); Tell(); } };
-        Resize += delegate { Fit(); Cover(); };
+        Resize += delegate { Land(); Fit(); Cover(); };
         Desk.KeyDown += OnKey;
         Desk.Resize += delegate { Video(); };
         Desk.Move += delegate { Video(); };
@@ -748,6 +804,24 @@ public class DeskForm : Form
         FormClosing += delegate { SaveBounds(); };
         FormClosed += delegate { closed = true; Taskbar.Restore(); if (Extra != null) Extra.Dispose(); };
     }
+
+    /// <summary>끌 때 화면이 뒤로 물러난 다음 창이 사라진다. Windows가 끄라고 한 것이면 기다리게 하지 않는다.</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!leaving && e.CloseReason == CloseReason.UserClosing && Desk.Visible && Desk.CoreWebView2 != null && WindowState != FormWindowState.Minimized && Motion.On)
+        {
+            leaving = true;
+            e.Cancel = true;
+            Land();
+            foreach (Site v in Videos) v.Box.Visible = false;
+            Desk.CoreWebView2.PostWebMessageAsJson("{\"bye\":true}");
+            Motion.Run(210, delegate { }, delegate { if (Extra != null) Extra.Hide(); Hide(); Close(); });
+            return;
+        }
+        if (leaving && e.CloseReason == CloseReason.UserClosing && Visible) { e.Cancel = true; return; }   // 물러나는 동안 X를 또 누른 것
+        base.OnFormClosing(e);
+    }
+    bool leaving;
 
     static void Row(TableLayoutPanel t, params int[] parts)
     {
@@ -790,6 +864,7 @@ public class DeskForm : Form
     public void SetSide(string where)
     {
         if (cinema != null) return;
+        Land();
         DockStyle d = where == "left" ? DockStyle.Left : DockStyle.Right;
         if (Side.Dock == d && Grip.Dock == d) return;
         applying = true;
@@ -814,9 +889,10 @@ public class DeskForm : Form
     {
         if (cinema != null) { if (cinema.Open && !cinema.Away) return; Cinema(cinema, false); return; }
         if (Extra != null && Extra.Movie != null && !(Extra.Movie.Open && Extra.Movie.Away)) { Movie(Extra.Movie, false); return; }
+        Land();
         List<Site> main = Lit(false), away = Lit(true);
+        bool glide = ready && Desk.Visible && WindowState != FormWindowState.Minimized && Motion.On;
         Side.Mode = mode;
-        Side.Visible = Grip.Visible = main.Count > 0;
         Fit();
         if (away.Count > 0)
         {
@@ -827,10 +903,22 @@ public class DeskForm : Form
                 if (Screen.FromControl(Extra).DeviceName != Screen.FromControl(this).DeviceName) Activate();   // 다른 모니터면 쓰던 창을 그대로 쓴다
             }
             else if (Extra.WindowState == FormWindowState.Minimized && away.Count > Extra.Deck.On.Count) Native.Front(Extra.Handle);
-            Extra.Deck.Set(away, mode2);
+            Extra.Deck.Set(away, mode2, glide && Extra.Visible);
         }
-        Side.Set(main, mode);
-        if (away.Count == 0 && Extra != null && Extra.Visible) { Extra.Deck.Set(away, mode2); Extra.Spot.Set(false); Extra.Hide(); Cover(); }
+        bool mine = Side.On.Count > 0 && Side.On.TrueForAll(delegate(Site x) { return x.Box.Parent == Side; });   // 새 창으로 옮긴 것이면 밀어낼 것이 없다
+        if (main.Count > 0)
+        {
+            bool fresh = !Side.Visible;
+            if (fresh && glide) Glide();
+            SuspendLayout();   // 둘이 따로 나타나면 폭이 두 번 바뀐다
+            Side.Visible = Grip.Visible = true;
+            ResumeLayout(true);
+            Side.Set(main, mode, glide && !fresh);
+            if (fresh && glide) Slide(true);
+        }
+        else if (Side.Visible && glide && mine) { Glide(); Slide(false); }
+        else { Side.Visible = Grip.Visible = false; Side.Set(main, mode, false); }
+        if (away.Count == 0 && Extra != null && Extra.Visible) { Extra.Spot.Set(false); Extra.Hide(); Extra.Deck.Set(away, mode2, false); Cover(); }
         foreach (Site x in Sites)
         {
             x.Move.Text = x.Away ? "합치기" : "새 창";
@@ -839,6 +927,39 @@ public class DeskForm : Form
             x.View.CoreWebView2.IsMuted = !x.Open;
             if (!x.Open) Pause(x);
         }
+    }
+
+    bool ready;       // 켤 때 한꺼번에 여는 칸은 밀어 넣지 않는다
+    Action land;      // 옆 칸이 움직이는 동안에만 있다. 부르면 바로 끝자리에 놓는다
+    void Land() { Action a = land; land = null; if (a != null) a(); }
+
+    /// <summary>화면 폭이 곧 바뀐다고 알린다. 카드가 새 자리로 미끄러져 간다.</summary>
+    void Glide() { if (Desk.CoreWebView2 != null) Desk.CoreWebView2.PostWebMessageAsJson("{\"glide\":true}"); }
+
+    /// <summary>옆 칸을 창 끝에서 밀어 넣거나 밀어낸다. 그동안 나머지 자리는 그대로 두어 매번 다시 그리지 않게 한다.</summary>
+    void Slide(bool show)
+    {
+        bool left = Side.Dock == DockStyle.Left;
+        Rectangle at = Side.Bounds;
+        int gone = left ? -at.Width : ClientSize.Width, from = show ? gone : at.X, to = show ? at.X : gone;
+        foreach (Site v in Videos) v.Box.Visible = false;   // 카드가 멎으면 새 자리에 다시 얹는다
+        SuspendLayout();
+        if (!show) Desk.Bounds = ClientRectangle;   // 밑에서 먼저 넓어지고, 옆 칸이 그 위를 지나 나간다
+        Grip.BringToFront();
+        Side.BringToFront();
+        Action<double> put = delegate(double a) { Side.Left = from + (int)((to - from) * a); Grip.Left = left ? Side.Right : Side.Left - Grip.Width; };
+        put(0);
+        Action stop = Motion.Run(show ? 380 : 300, put, Land);
+        land = delegate
+        {
+            stop();
+            Side.Visible = Grip.Visible = show;
+            if (!show) Side.Set(new List<Site>(), mode, false);
+            Grip.SendToBack();
+            Side.SendToBack();   // 자리를 잡는 차례를 처음대로
+            ResumeLayout(true);
+            Video();
+        };
     }
 
     void MakeExtra()
@@ -916,7 +1037,7 @@ public class DeskForm : Form
     /// <summary>고른 영상 사이트를 카드 자리에 맞춰 얹고, 나머지는 감추고 멈춘다.</summary>
     void Video()
     {
-        if (cinema != null) return;
+        if (cinema != null || land != null) return;   // 움직임이 끝나면 다시 부른다
         foreach (Site v in Videos)
         {
             if (v.Open && area.Width > 0) v.Box.Bounds = new Rectangle(Desk.Left + area.X, Desk.Top + area.Y, area.Width, area.Height);
@@ -990,6 +1111,7 @@ public class DeskForm : Form
     {
         if (Extra != null && (on ? site.Away && Array.IndexOf(Sites, site) >= 0 : Extra.Movie == site)) { Movie(site, on); return; }
         if (on ? cinema != null : cinema != site) return;
+        Land();
         if (Array.IndexOf(Videos, site) >= 0)
         {
             SuspendLayout();
@@ -1073,6 +1195,7 @@ public class DeskForm : Form
             WebView2 t = new WebView2();
             site.View = t;
             t.Dock = DockStyle.Fill;
+            t.DefaultBackgroundColor = site.Box.BackColor;   // 읽는 동안 하얗게 번쩍이지 않게
             site.Box.Controls.Add(t);
             t.BringToFront();
             t.KeyDown += OnKey;
@@ -1143,6 +1266,9 @@ public class DeskForm : Form
         Color back = dark ? Color.FromArgb(31, 31, 34) : Color.White, ink = dark ? Color.FromArgb(238, 238, 240) : Color.FromArgb(31, 31, 35);
         Color line = dark ? Color.FromArgb(58, 58, 63) : Color.FromArgb(201, 201, 205);
         Side.Tone(back, line);
+        wait.ForeColor = dark ? Color.Silver : Color.FromArgb(85, 86, 92);
+        BackColor = dark ? Color.FromArgb(12, 12, 14) : Color.FromArgb(227, 227, 230);   // 화면 바탕과 같은 색
+        Desk.DefaultBackgroundColor = BackColor;
         if (Extra != null) { Extra.BackColor = back; Extra.Deck.Tone(back, line); Native.DarkTitle(Extra.Handle, dark); }
         foreach (Site x in Sites)
         {
@@ -1289,7 +1415,7 @@ public class DeskForm : Form
         if (m == null) return;
         object v;
         string op = m.TryGetValue("op", out v) ? v as string : null;
-        if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; Paint2(); }
+        if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; Paint2(); try { File.WriteAllText(Path.Combine(Data, "look.txt"), dark ? "dark" : "light"); } catch (Exception) { } }
         if (op == "offline") Task.Run((Func<bool>)EnsureServer);
         if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); }
         if (op == "full") Full(m.TryGetValue("on", out v) && v is bool && (bool)v);
@@ -1354,6 +1480,7 @@ public class DeskForm : Form
         bool ok = true;
         if (m.TryGetValue("ask", out v) && v is bool && (bool)v) ok = Try(change);   // 사용자가 방금 고른 것만 막는다. 켤 때는 들어가는 만큼 맞춰 놓는다
         else { change(); Stack(); }
+        ready = true;
         if (ok && to != null && url != null) { fresh = DateTime.Now; Go(to, url); }
     }
 
