@@ -299,10 +299,25 @@ class Shortcuts(unittest.TestCase):
         self.assertIsNone(peicon.ico_from_pe(bad))
 
     def test_rejects(self):
-        for t in ("javascript:alert(1)", "file:///c:/x", "/etc/passwd", "C:\\없는파일.exe", "ftp://a"):
+        for t in ("javascript:alert(1)", "file:///c:/x", "/etc/없는파일", "C:\\없는파일.exe", "ftp://a"):
             with self.assertRaises(ValueError):
                 shortcuts.make("x", t)
         self.assertEqual(shortcuts.make("", "example.com/a")["url"], "https://example.com/a")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows 경로")
+    def test_document(self):  # 프로그램이 아닌 파일도 넣는다. 주소창에서 복사한 file:// 주소와 / 로 적은 위치도 받는다
+        d = Path(tempfile.mkdtemp()) / "자료 모음"
+        d.mkdir()
+        f = d / "화면.html"
+        f.write_text("<p>x</p>", "utf-8")
+        for t in (str(f), '"%s"' % f, str(f).replace("\\", "/"), f.as_uri(), f.as_uri() + "#a"):
+            i = shortcuts.make("", t)
+            self.assertEqual((i["name"], i["kind"], Path(i["path"])), ("화면", "app", f), t)
+        self.assertEqual(shortcuts.make("", str(d.parent / "자료 모음"))["name"], "자료 모음")
+        (d / "3. 출판").mkdir()
+        self.assertEqual(shortcuts.make("", str(d / "3. 출판"))["name"], "3. 출판")  # 폴더 이름의 점은 확장자가 아니다
+        self.assertEqual(len(shortcuts.exe_names(i)), 1)
+        self.assertIn(i["id"], shortcuts.app_icons([i]))
 
     def test_icon_links(self):
         h = '<link rel="shortcut icon" href="/s.ico"><link rel=apple-touch-icon href="/a.png"><link sizes="192x192" rel="icon" href="b.png?x=1&amp;y=2"><link rel="stylesheet" href="c.css">'

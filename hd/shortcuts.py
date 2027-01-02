@@ -1,13 +1,12 @@
 """즐겨찾기: 바탕화면·시작 메뉴 바로가기 찾기, 아이콘 가져오기, 실행."""
 import base64, html, json, os, re, shutil, string, subprocess, sys, tempfile, threading
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from . import net, peicon, store
 
 WIN = sys.platform == "win32"
 NOWIN = 0x08000000 if WIN else 0
 LINKS = (".lnk", ".url")
-RUNNABLE = (".exe", ".lnk", ".url", ".bat", ".cmd")
 _found = {}
 _jobs = {"left": 0}
 _job_lock, _icon_lock = threading.Lock(), threading.Lock()
@@ -86,9 +85,7 @@ def from_path(path, name=None):
     ext = p.suffix.lower()
     if not p.is_absolute() or not p.exists():
         raise ValueError("파일을 찾을 수 없습니다: " + str(p))
-    if ext not in RUNNABLE and not p.is_dir():
-        raise ValueError("프로그램(.exe), 바로가기(.lnk, .url), 폴더만 넣을 수 있습니다")
-    item = {"id": store.new_id(), "name": name or p.stem or str(p), "kind": "app", "icon": None}
+    item = {"id": store.new_id(), "name": name or (p.name if p.is_dir() else p.stem) or str(p), "kind": "app", "icon": None}
     if ext == ".url":
         d = read_url_file(p)
         if urlsplit(d.get("url", "")).scheme in ("http", "https"):
@@ -120,6 +117,8 @@ def web_item(name, url):
 
 def make(name, target):
     t = target.strip().strip('"')
+    if re.match(r"file:///[A-Za-z]:", t, re.I):  # 브라우저 주소창에서 복사한 내 PC의 파일
+        t = unquote(re.split(r"[?#]", t[8:])[0]).replace("/", "\\")
     if re.match(r"[A-Za-z]:[\\/]|\\\\|/", t):
         return from_path(t, name.strip())
     return web_item(name, t)
@@ -130,9 +129,22 @@ def target_of(item):
     return store.DATA / "links" / item["link"] if item.get("link") else Path(item["path"])
 
 
+def opener(ext):
+    """문서나 웹 파일을 여는 기본 프로그램의 이름. 그 창을 앞으로 꺼낼 때 쓴다."""
+    if not WIN:
+        return []
+    import ctypes
+    n, buf = ctypes.c_uint32(1024), ctypes.create_unicode_buffer(1024)
+    fn = ctypes.windll.shlwapi.AssocQueryStringW
+    fn.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+    return [Path(buf.value).stem.lower()] if fn(0, 2, ext, "open", buf, ctypes.byref(n)) == 0 and buf.value else []
+
+
 def exe_names(item):
     """켜질 실행 파일 이름들(확장자 없이). 창 프로그램이 그 창을 찾아 앞으로 꺼낼 때 쓴다."""
     t = target_of(item)
+    if t.is_file() and t.suffix.lower() not in (".exe", ".lnk", ".url", ".bat", ".cmd", ""):
+        return opener(t.suffix)
     try:
         d = peicon.read_lnk(t) if t.suffix.lower() == ".lnk" else {"target": str(t)}
     except OSError:
@@ -536,7 +548,7 @@ def edit(q):
 PICK = """import sys,tkinter as tk
 from tkinter import filedialog as f
 r=tk.Tk();r.withdraw();r.attributes('-topmost',1);r.update()
-p=f.askopenfilename(parent=r,title='프로그램 고르기',filetypes=[('프로그램·바로가기','*.exe *.lnk *.url *.bat'),('모든 파일','*.*')])
+p=f.askopenfilename(parent=r,title='프로그램이나 파일 고르기',filetypes=[('프로그램·바로가기·문서','*.exe *.lnk *.url *.bat *.html *.htm *.pdf *.docx *.xlsx *.pptx *.hwp *.hwpx *.txt *.epub'),('모든 파일','*.*')])
 open(sys.argv[1],'w',encoding='utf-8').write(p or '')"""
 
 
@@ -546,7 +558,7 @@ def pick_file():
         r = subprocess.run([sys.executable, "-X", "utf8", "-c", PICK, str(out)], timeout=600, capture_output=True, creationflags=NOWIN)
         if not out.exists():
             print("파일 창 오류:", r.stderr.decode("utf-8", "replace")[-300:])
-            raise ValueError("파일 고르기 창을 열지 못했습니다. 프로그램 위치를 직접 적어 주세요")
+            raise ValueError("파일 고르기 창을 열지 못했습니다. 파일 위치를 직접 적어 주세요")
         return os.path.normpath(t) if (t := out.read_text("utf-8")) else ""
 
 
