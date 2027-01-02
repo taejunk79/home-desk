@@ -35,6 +35,8 @@ def new_id():
 def ensure():
     for d in (DATA, DATA / "icons", DATA / "links", DATA / "cache", DATA / "backup", DATA / "backgrounds"):
         d.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":  # 맥에서는 암호화 대신 이 사용자만 읽게 한다
+        os.chmod(DATA, 0o700)
 
 
 def _patient(fn, tries=10):

@@ -1,6 +1,7 @@
 """Home Desk 로컬 서버. 127.0.0.1에서만 열리며 바깥에서는 접속할 수 없다."""
 import argparse, base64, datetime as dt, hmac, html, json, mimetypes, os, re, secrets, subprocess, sys, threading, time, traceback, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -241,7 +242,9 @@ STARTUP = Path(os.environ.get("APPDATA") or store.DATA) / "Microsoft" / "Windows
 
 
 def autostart(q=None):
-    """Windows 시작프로그램에 바로가기를 넣거나 뺀다."""
+    """Windows 시작프로그램에 바로가기를 넣거나 뺀다. 맥은 로그인 항목을 쓴다."""
+    if shortcuts.MAC:
+        return shortcuts.mac.autostart(None if q is None else bool(q.get("on")))
     if q is not None:
         if sys.platform != "win32":
             raise ValueError("Windows에서만 쓸 수 있습니다")
@@ -473,7 +476,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.end_headers()
         if u.path == "/":
             s = store.load("settings")
-            page = (WEB / "index.html").read_text("utf-8").replace("%TOKEN%", TOKEN).replace("%V%", VERSION).replace("%DEPTH%", s["depth"]).replace("%NAME%", html.escape(s["name"])).replace("%THEME%", s["theme"]).replace("%SCALE%", str(s["scale"]))
+            page = (WEB / "index.html").read_text("utf-8").replace("%TOKEN%", TOKEN).replace("%V%", VERSION).replace("%DEPTH%", s["depth"]).replace("%NAME%", html.escape(s["name"])).replace("%THEME%", s["theme"]).replace("%SCALE%", str(s["scale"])).replace("%OS%", "mac" if shortcuts.MAC else "win")
+            if shortcuts.MAC:
+                page = page.replace("PC 저장공간", "Mac 저장공간").replace("PC 리소스", "Mac 리소스").replace("바탕화면의 바로가기로", "응용 프로그램의 Home Desk로")
             return self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if u.path.startswith(("/icon/", "/bg/")):
             f = store.DATA / ("icons" if u.path[1] == "i" else "backgrounds") / Path(u.path).name
@@ -513,6 +518,10 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = sys.platform != "win32"  # Windows에서 켜 두면 같은 포트에 서버가 둘 뜬다
+
+    def server_bind(self):  # 원래는 이 컴퓨터의 이름을 찾아본다. 맥에서는 그 일로 로컬 네트워크 허용을 물을 수 있고, 이름은 쓰지 않는다
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, addr):
         if not isinstance(sys.exc_info()[1], ConnectionError):
@@ -596,6 +605,8 @@ def app_browser():
 def show(url, big=True):
     """별도 창으로 연다. 크롬·엣지를 찾지 못하면 기본 브라우저 탭으로 연다."""
     try:
+        if shortcuts.MAC:
+            return shortcuts.mac.show(url)
         exe = app_browser()
         if exe:
             subprocess.Popen([exe, "--app=" + url] + (["--start-maximized"] if big else []), close_fds=True)
@@ -629,7 +640,7 @@ def main():
     try:
         srv = Server(("127.0.0.1", PORT), Handler)
     except OSError as e:
-        print("포트 %d을 열지 못했습니다. HomeDesk_종료.bat을 실행한 뒤 다시 켜 주세요." % PORT, e)
+        print("포트 %d을 열지 못했습니다. %s을 실행한 뒤 다시 켜 주세요." % (PORT, "mac/stop.sh" if shortcuts.MAC else "HomeDesk_종료.bat"), e)
         return 1
     print(dt.datetime.now().isoformat(timespec="seconds"), "Home Desk", VERSION, "시작", url)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -237,6 +237,9 @@ def _loop():
 
 
 def read():
+    if sys.platform == "darwin":
+        from . import mac
+        return {"cpu_temp": None, "gpu": mac.gpu(), "lhm": False}
     _now["asked"] = time.monotonic()
     if sys.platform == "win32" and _run.acquire(blocking=False):
         threading.Thread(target=_loop, daemon=True).start()

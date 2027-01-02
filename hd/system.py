@@ -114,12 +114,17 @@ def measure(w, me=None):
 def usage():
     global _win
     with _lock:
-        if sys.platform != "win32" or _last["bad"]:
+        if sys.platform not in ("win32", "darwin") or _last["bad"]:
             return {}
         if time.monotonic() - _last["at"] < 2:
             return _last["out"]
         try:
-            _win = _win or Win()
+            if not _win:
+                if sys.platform == "darwin":
+                    from .mac import Mac as Win_
+                else:
+                    Win_ = Win
+                _win = Win_()
             _last["out"] = measure(_win)
             _last["at"] = time.monotonic()
         except Exception:

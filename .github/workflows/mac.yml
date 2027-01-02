@@ -1,0 +1,78 @@
+# 맥용을 실제 맥에서 시험한다. 시험 묶음, 내려받은 그대로의 설치, 맥 전용 기능, 화면 사진.
+name: mac
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, mac-test]
+    paths-ignore: ['app/**', '*.bat', '*.vbs', 'tools/*.ps1']
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 시험 묶음(맥에 든 Python과 새 Python)
+        run: |
+          mkdir -p shots; sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" # 시험용 맥에는 첫 실행 확인을 눌러 줄 사람이 없다
+          c="$HOME/Library/Application Support/Google/Chrome"; mkdir -p "$c"; touch "$c/First Run"
+          one() {
+            v="$RUNNER_TEMP/v$2"; "$1" -m venv "$v" && "$v/bin/python" -m pip -q install -r requirements.txt && "$v/bin/python" -X utf8 -B -m unittest tests.test_core > "$v.txt" 2>&1
+          }
+          one /usr/bin/python3 1 & a=$!
+          one python3 2 & b=$!
+          code=0; wait $a || code=1; wait $b || code=1
+          for n in 1 2; do "$RUNNER_TEMP/v$n/bin/python" --version; grep -E -A25 "^(FAIL|ERROR):|^Ran |^OK" "$RUNNER_TEMP/v$n.txt" | head -150 || true; done
+          exit $code
+      - name: 내려받은 것처럼 풀어 설치
+        if: ${{ !cancelled() }}
+        run: |
+          git archive --prefix=HomeDesk-Mac/ -o "$RUNNER_TEMP/a.zip" HEAD -- . ':!app' ':!.github' ':!tests' ':!.gitignore' ':!.gitattributes' ':!*.bat' ':!*.vbs' ':!tools/*.ps1'
+          cd "$RUNNER_TEMP" && xattr -w com.apple.quarantine "0081;00000000;Safari;" a.zip && ditto -xk a.zip 받은파일
+          find 받은파일 -type f -exec xattr -w com.apple.quarantine "0081;00000000;Safari;" {} +
+          HOMEDESK_PYTHON=/usr/bin/python3 HOMEDESK_QUIET=1 bash 받은파일/HomeDesk-Mac/mac/install.sh
+          plutil -lint "$HOME/Applications/Home Desk.app/Contents/Info.plist"
+      - name: 앱을 눌러 켜고 기능 확인
+        if: ${{ !cancelled() }}
+        run: |
+          screencapture -x shots/1-before.png || true
+          open "$HOME/Applications/Home Desk.app" && python3 -X utf8 tests/mac_check.py
+      - name: 창이 열리고, 창을 닫으면 서버도 꺼지는지
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          for _ in $(seq 10); do pgrep -f "app=http://127.0.0.1:5077" >/dev/null && break; sleep 2; done
+          sleep 12; screencapture -x shots/2-window.png || true
+          pgrep -lf "Google Chrome.app/Contents/MacOS/Google Chrome " | cut -c1-200
+          pkill -f "Google Chrome.app/Contents/MacOS/Google Chrome"; bash "$HOME/HomeDesk/mac/stop.sh"
+          "$HOME/HomeDesk/.venv/bin/python" "$HOME/HomeDesk/server.py" --auto-exit >/dev/null 2>&1 &
+          sleep 2
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$RUNNER_TEMP/w" --no-first-run --remote-debugging-port=9333 --app=http://127.0.0.1:5077/ >/dev/null 2>&1 &
+          sleep 12; curl -s -m 2 http://127.0.0.1:5077/api/ping
+          id=$(curl -s -m 3 http://127.0.0.1:9333/json/list | python3 -c 'import json,sys; print(next(t["id"] for t in json.load(sys.stdin) if ":5077" in t["url"]))')
+          curl -s -m 3 "http://127.0.0.1:9333/json/close/$id"; sleep 11
+          ! curl -s -m 2 http://127.0.0.1:5077/api/ping
+      - name: 화면 사진
+        if: always()
+        run: |
+          open "$HOME/Applications/Home Desk.app"; sleep 4
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --disable-gpu --hide-scrollbars --user-data-dir="$RUNNER_TEMP/c" --window-size=1728,1000 --force-device-scale-factor=1.5 --virtual-time-budget=6000 --screenshot=shots/3-home.png http://127.0.0.1:5077/ || true
+          tail -40 "$HOME/HomeDesk/data/server.log" || true
+      - name: 다시 설치해도 자료가 남고, 끌 수 있는지
+        if: ${{ !cancelled() }}
+        run: |
+          HOMEDESK_QUIET=1 bash "$RUNNER_TEMP/받은파일/HomeDesk-Mac/mac/install.sh"
+          ! curl -s -m 2 http://127.0.0.1:5077/api/ping
+          grep -q "맥에서 쓴 메모" "$HOME/HomeDesk/data/notes.json"
+          open "$HOME/Applications/Home Desk.app"; sleep 6; curl -s -m 2 http://127.0.0.1:5077/api/ping
+          bash "$HOME/HomeDesk/mac/stop.sh"; ! curl -s -m 2 http://127.0.0.1:5077/api/ping
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots

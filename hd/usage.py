@@ -1,5 +1,5 @@
 """AI 사용량. 이 PC에 남은 기록을 읽거나, 붙여넣은 사용량 화면을 해석한다. 로그인 정보는 쓰지 않는다."""
-import datetime as dt, json, math, os, re, shutil, subprocess, tempfile, threading, time
+import datetime as dt, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from . import store
 
@@ -357,7 +357,7 @@ def _run_agy(cache, old):
     rows = []
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="agy-", dir=cache.parent, ignore_cleanup_errors=True) as work:
+        with tempfile.TemporaryDirectory(prefix="agy-", dir=cache.parent, **({"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {})) as work:
             r = subprocess.run([exe, "--print", "/usage", "--output-format", "text", "--print-timeout", "40s",
                                 "--log-file", str(cache.parent / "agy.log")], cwd=work, capture_output=True, text=True,
                                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=45, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

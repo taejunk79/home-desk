@@ -4,7 +4,9 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 from . import net, peicon, store
 
-WIN = sys.platform == "win32"
+WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
+if MAC:
+    from . import mac
 NOWIN = 0x08000000 if WIN else 0
 LINKS = (".lnk", ".url")
 _found = {}
@@ -51,6 +53,12 @@ def read_url_file(path):
 
 def scan(where):
     out, seen = [], set()
+    if MAC:
+        for p in mac.apps():
+            fid = store.new_id()
+            _found[fid] = p
+            out.append({"id": fid, "name": p.stem, "kind": "app"})
+        return out
     for base in folders(where):
         files = base.rglob("*") if where == "start" else base.iterdir()
         for p in sorted(files, key=lambda x: x.name.lower()):
@@ -82,10 +90,12 @@ def take(fid):
 
 def from_path(path, name=None):
     p = Path(str(path).strip().strip('"'))
+    if MAC:
+        p = p.expanduser()
     ext = p.suffix.lower()
     if not p.is_absolute() or not p.exists():
         raise ValueError("파일을 찾을 수 없습니다: " + str(p))
-    item = {"id": store.new_id(), "name": name or (p.name if p.is_dir() else p.stem) or str(p), "kind": "app", "icon": None}
+    item = {"id": store.new_id(), "name": name or (p.name if p.is_dir() and ext != ".app" else p.stem) or str(p), "kind": "app", "icon": None}
     if ext == ".url":
         d = read_url_file(p)
         if urlsplit(d.get("url", "")).scheme in ("http", "https"):
@@ -119,7 +129,9 @@ def make(name, target):
     t = target.strip().strip('"')
     if re.match(r"file:///[A-Za-z]:", t, re.I):  # 브라우저 주소창에서 복사한 내 PC의 파일
         t = unquote(re.split(r"[?#]", t[8:])[0]).replace("/", "\\")
-    if re.match(r"[A-Za-z]:[\\/]|\\\\|/", t):
+    elif MAC and re.match(r"file:///", t, re.I):
+        t = unquote(re.split(r"[?#]", t[7:])[0])
+    if re.match(r"[A-Za-z]:[\\/]|\\\\|/" + ("|~/" if MAC else ""), t):
         return from_path(t, name.strip())
     return web_item(name, t)
 
@@ -158,8 +170,10 @@ def launch(item):
     t = target_of(item)
     if not t.exists():
         raise ValueError("프로그램을 찾을 수 없습니다. 옮겼거나 지웠다면 다시 추가해 주세요")
+    if MAC:
+        return mac.launch(t)
     if not WIN:
-        raise ValueError("Windows에서만 실행할 수 있습니다")
+        raise ValueError("Windows와 macOS에서만 실행할 수 있습니다")
     try:
         if t.suffix.lower() in (".exe", ".bat", ".cmd"):
             os.startfile(str(t), "open", "", str(t.parent))
@@ -320,7 +334,10 @@ def steam_icon(appid):
 
 
 def app_icons(items):
-    """파일에서 바로 읽고, 안 되는 것(폴더, 스토어 앱 등)만 Windows에 그려 달라고 한다."""
+    """파일에서 바로 읽고, 안 되는 것(폴더, 스토어 앱 등)만 Windows에 그려 달라고 한다. 맥은 모두 macOS가 그린다."""
+    if MAC:
+        got = mac.icons([target_of(i) for i in items])
+        return {i["id"]: got[str(target_of(i))] for i in items if str(target_of(i)) in got}
     done = {}
     for i in items:
         try:
@@ -553,6 +570,8 @@ open(sys.argv[1],'w',encoding='utf-8').write(p or '')"""
 
 
 def pick_file():
+    if MAC:
+        return mac.pick()
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "pick.txt"
         r = subprocess.run([sys.executable, "-X", "utf8", "-c", PICK, str(out)], timeout=600, capture_output=True, creationflags=NOWIN)
@@ -563,6 +582,8 @@ def pick_file():
 
 
 def drives():
+    if MAC:
+        return mac.drives()
     out = []
     for d in ([c + ":\\" for c in string.ascii_uppercase] if WIN else ["/"]):
         if WIN:

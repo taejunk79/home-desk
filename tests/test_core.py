@@ -5,7 +5,7 @@ from unittest import mock
 TMP = tempfile.mkdtemp()
 os.environ["HOMEDESK_DATA"] = TMP
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from hd import cal, claudelink, dock, peicon, shortcuts, store, usage
+from hd import cal, claudelink, dock, mac, peicon, shortcuts, store, usage
 import server
 
 
@@ -233,6 +233,7 @@ class Calendar(unittest.TestCase):
 
 
 class Shortcuts(unittest.TestCase):
+    @mock.patch.object(shortcuts, "MAC", False)  # Windows 바로가기를 읽는 부분
     def test_import_and_forget(self):
         desk = Path(tempfile.mkdtemp())
         (desk / "교보 CMS.url").write_bytes("[InternetShortcut]\r\nURL=https://example.com/교보\r\n".encode("cp949"))
@@ -285,6 +286,7 @@ class Shortcuts(unittest.TestCase):
         self.assertTrue(shortcuts.find(store.load("bookmarks"), new["id"])[1])
         store.save("bookmarks", store.DEFAULTS["bookmarks"])
 
+    @mock.patch.object(shortcuts, "MAC", False)  # Windows 바로가기를 읽는 부분
     def test_game_icons(self):
         d, png = Path(tempfile.mkdtemp()), b"\x89PNG\r\n\x1a\n" + b"0" * 40
         ico = d / "게임 아이콘.ico"
@@ -449,6 +451,7 @@ class Dock(unittest.TestCase):
         w, r = self.run_side("left")
         self.assertEqual((r[1], r[2]), ((0, 0, 500, 1392), (500, 0, 2560, 1392)))
         self.assertEqual(self.run_side("right", moved=True)[0].big, [])
+    @mock.patch.object(shortcuts, "MAC", False)  # Windows 바로가기를 읽는 부분
     def test_one_bad_icon_does_not_stop_others(self):
         from unittest import mock
         a, b = ({"id": x, "name": x, "kind": "app", "path": "/" + x + ".exe"} for x in "ab")
@@ -496,6 +499,20 @@ class Dock(unittest.TestCase):
 
     def test_missing(self):
         self.assertFalse(dock.arrange(FakeWin([(2, "Home Desk")]), "right", dock._now["id"], lambda s: None))
+
+
+class Mac(unittest.TestCase):  # 맥에서 읽은 글을 해석하는 부분. 실제 동작은 tests/mac_check.py가 맥에서 확인한다
+    def test_reading(self):
+        self.assertEqual([mac.seconds(x) for x in ("0:01.50", "12:34.56", "1:02:03", "1-02:03:04")], [1.5, 754.56, 3723, 93784])
+        text = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:  10.\nPages wired down:   200.\nPages purgeable:   30.\n\"Translation faults\":  99.\nAnonymous pages:   500.\nPages occupied by compressor:   100.\n"
+        self.assertEqual(mac.used_memory(text), 16384 * 770)
+        text = """/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, journaled, noatime, nobrowse)
+//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)
+/dev/disk4s1 on /Volumes/사진 모음 (apfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk5s1 on /Volumes/Installer (hfs, local, nodev, nosuid, read-only, noowners, mounted by me)"""
+        self.assertEqual(mac.volumes(text), ["/", "/Volumes/사진 모음"])
 
 
 class Newer(unittest.TestCase):
@@ -607,8 +624,11 @@ class AutoExit(unittest.TestCase):
         self.assertTrue(T.expired())
 
     def test_renew(self):  # 켜 둔 채 새 판을 덮어쓰면 화면을 여는 순간 새 서버로 바뀐다
-        import shutil, subprocess, urllib.request
-        d, port = Path(tempfile.mkdtemp()), "5096"
+        import shutil, socket, subprocess, urllib.request
+        d = Path(tempfile.mkdtemp())
+        with socket.socket() as s:  # 비어 있는 포트
+            s.bind(("127.0.0.1", 0))
+            port = str(s.getsockname()[1])
         for n in ("hd", "web"):
             shutil.copytree(store.ROOT / n, d / n)
         shutil.copy2(store.ROOT / "server.py", d)
