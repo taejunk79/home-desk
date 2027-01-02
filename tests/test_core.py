@@ -1,5 +1,6 @@
 import base64, datetime as dt, json, os, re, sys, tempfile, time, unittest
 from pathlib import Path
+from unittest import mock
 
 TMP = tempfile.mkdtemp()
 os.environ["HOMEDESK_DATA"] = TMP
@@ -24,7 +25,17 @@ class Percent(unittest.TestCase):
         self.assertEqual(usage.reset_time("오전 12:10", now), dt.datetime(2027, 1, 2, 0, 10).timestamp())
         self.assertEqual(usage.reset_time("5시간 1분 후", now), dt.datetime(2027, 1, 1, 20, 1).timestamp())
         self.assertEqual(usage.reset_time("in 2 hr 14 min", now), dt.datetime(2027, 1, 1, 17, 14).timestamp())
-        self.assertIsNone(usage.reset_time("1월 6일 오후 8:35", now))
+        self.assertEqual(usage.reset_time("1월 6일 오후 8:35", now), dt.datetime(2027, 1, 6, 20, 35).timestamp())
+
+    def test_reset_with_date(self):
+        now = dt.datetime(2027, 1, 2, 11, 0)  # 토요일
+        at = lambda s: (lambda t: t and dt.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M"))(usage.reset_time(s, now))
+        for s, want in (("1월 6일 오후 8:35", "2027-01-06 20:35"), ("1월 6일 수요일 오전 12:05", "2027-01-06 00:05"), ("Jan 6, 8:35 PM", "2027-01-06 20:35"), ("Jan 6 at 9 AM", "2027-01-06 09:00"),
+                        ("목 오후 4:00", "2027-01-07 16:00"), ("Thu 4:00 PM", "2027-01-07 16:00"), ("토요일 오전 9:00", "2027-01-09 09:00"), ("토요일 오후 1:00", "2027-01-02 13:00"), ("1월 1일 오전 9:00", "2027-01-01 09:00"), ("12월 31일 오후 3:00", "2026-12-31 15:00"),
+                        ("1월 6일", None), ("Jan 6", None), ("2월 30일 오후 1:00", None), ("1월 6일 오후 99:00", None), ("3시간 후", "2027-01-02 14:00"), ("오후 4:35", "2027-01-02 16:35"), ("in 2 hr 14 min", "2027-01-02 13:14")):
+            self.assertEqual(at(s), want, s)
+        now = dt.datetime(2026, 12, 30, 11, 0)
+        self.assertEqual(at("1월 3일 오후 1:00"), "2027-01-03 13:00")
 
     def test_paste(self):
         en = "Plan usage limits\nCurrent session\nResets in 2 hr 14 min\n46% used\nWeekly limits\nAll models\nResets Thu 4:00 PM\n31% used\nOpus only\n5% used"
@@ -47,7 +58,6 @@ class Percent(unittest.TestCase):
         self.assertIsNone(usage.codex_log(home / "none"))
 
     def test_codex_live(self):
-        from unittest import mock
         soon = int(time.time()) + 3600
         ans = {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 55, "windowDurationMins": 300, "resetsAt": soon}, "secondary": None}}
         for bad in (None, {}, {"rateLimits": None}, {"rateLimits": {"limitId": "other", "primary": {"usedPercent": 1}}}, {"rateLimits": {"primary": {"usedPercent": None}}}):
@@ -79,6 +89,14 @@ class Percent(unittest.TestCase):
 
 
 class Band(unittest.TestCase):
+    def test_sources_without_cli(self):  # CLI가 없는 PC에서는 계정으로 넣으라고 안내할 수 있어야 한다
+        with mock.patch.object(usage.shutil, "which", return_value=None), mock.patch.object(usage.Path, "home", return_value=Path(tempfile.mkdtemp())):
+            s = usage.sources()
+            self.assertEqual((s["codex"], s["agy"]), (False, False))
+        with mock.patch.object(usage.shutil, "which", return_value=sys.executable):
+            s = usage.sources()
+            self.assertEqual((s["codex"], s["agy"]), (True, True))
+
     def test_shared_files(self):
         os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()
         d = usage.band_dir()

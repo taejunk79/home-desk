@@ -35,9 +35,37 @@ def reset_text(line, loose=False):
     return None
 
 
+MONTHS, DAYS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _dated(text, now):
+    """'1월 6일 오후 8:35', 'Jan 6, 8:35 PM', '목요일 오후 4:00', 'Thu 4:00 PM'. 시각까지 있을 때만 바꾼다."""
+    clock = r"(?:(오전|오후)\s*)?(\d{1,2})(?::(\d{2}))?\s*([AP]M)?"
+    m = re.fullmatch(r"(?:(\d{1,2})월\s*(\d{1,2})일(?:\s*[월화수목금토일](?:요일)?)?|([a-z]{3})[a-z]*\.?\s*(\d{1,2}),?|([월화수목금토일])(?:요일)?|([a-z]{3})[a-z]*)\s*(?:at\s*)?" + clock, text, re.I)
+    if not m or not (m[7] or m[9] or m[10]):
+        return None
+    h, mi, half = int(m[8]), int(m[9] or 0), {"오전": "A", "오후": "P"}.get(m[7]) or (m[10] or "").upper()[:1]
+    if half:
+        h = h % 12 + (12 if half == "P" else 0) if h <= 12 else 99
+    try:
+        t = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+        if m[5] or m[6]:
+            want = "월화수목금토일".index(m[5]) if m[5] else DAYS.index(m[6].lower())
+            t += dt.timedelta(days=(want - t.weekday()) % 7)
+            return (t if t > now else t + dt.timedelta(days=7)).timestamp()
+        t = t.replace(month=int(m[1]) if m[1] else MONTHS.index(m[3].lower()) + 1, day=int(m[2] or m[4]))
+        far = (t - now).days  # 연말·연초에는 해가 적히지 않은 날짜가 앞뒤 해의 것일 수 있다. 막 지난 날짜는 그대로 두어 '초기화됨'으로 본다
+        return t.replace(year=t.year + (far < -180) - (far > 180)).timestamp()
+    except ValueError:
+        return None
+
+
 def reset_time(text, now=None):
-    """'3시간 후', '오후 4:35' 같은 표현을 시각으로 바꾼다. 날짜가 섞이면 바꾸지 않는다."""
+    """'3시간 후', '오후 4:35', '1월 6일 오후 8:35' 같은 표현을 시각으로 바꾼다. 시각이 없는 날짜는 바꾸지 않는다."""
     now = now or dt.datetime.now()
+    t = _dated(text, now)
+    if t:
+        return t
     m = re.fullmatch(r"(?:(\d+)일)?\s*(?:(\d+)시간)?\s*(?:(\d+)분)?\s*(?:후|뒤|남음)", text)
     if not m:
         m = re.fullmatch(r"in\s+(?:(\d+)\s*d\w*)?\s*(?:(\d+)\s*h\w*)?\s*(?:(\d+)\s*m\w*)?", text, re.I)
@@ -317,9 +345,14 @@ def parse_agy(text):
     return rows
 
 
-def _run_agy(cache, old):
+def agy_exe():
     exe = shutil.which("agy") or str(Path.home() / "AppData/Local/agy/bin/agy.exe")
-    if not os.path.exists(exe):
+    return exe if os.path.exists(exe) else None
+
+
+def _run_agy(cache, old):
+    exe = agy_exe()
+    if not exe:
         return
     rows = []
     try:
@@ -357,9 +390,10 @@ def gemini():
 
 
 def sources():
-    """Claude 값이 어디까지 들어왔는지. 안 나올 때 화면에서 바로 원인을 알 수 있게 한다."""
+    """Claude 값이 어디까지 들어왔는지와 Codex·agy가 이 PC에 있는지. 안 나올 때 화면에서 바로 원인을 알 수 있게 한다."""
     a, b = _statusline(), band_claude()
-    return {"terminal": a["at"] if a else None, "band": b["at"] if b else None, "band_file": claude_file().exists()}
+    return {"terminal": a["at"] if a else None, "band": b["at"] if b else None, "band_file": claude_file().exists(),
+            "codex": bool(shutil.which("codex")), "agy": bool(agy_exe())}
 
 
 def claude():
