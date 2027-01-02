@@ -51,7 +51,7 @@ addEventListener('pointerdown', (e) => { press = [e.clientX, e.clientY, Date.now
 const bounce = (id) => { const i = $(`.tile[data-id="${id}"] i,.qk>button[data-id="${id}"] i`); if (i && !still()) i.animate([{ transform: 'none' }, { transform: 'scale(1.18)', offset: .3 }, { transform: 'scale(.96)', offset: .62 }, { transform: 'none' }], { duration: 480, easing: 'ease-in-out' }); };
 
 /* ── 그림 기호 ── */
-const IC = { clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', weather: '<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.500 4.300 4.300 0 0 0 7 18z"/>', bm: '<path d="M6 4h12v16l-6-4-6 4z"/>', cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', sto: '<rect x="4" y="5" width="16" height="6" rx="1.500"/><rect x="4" y="13" width="16" height="6" rx="1.500"/><path d="M8 8h.01M8 16h.01"/>', ai: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="3"/>', memo: '<path d="M6 4h9l4 4v12H6z"/><path d="M9 12h6M9 16h4"/>', th: '<path d="M5 6h14v10h-7l-4 3v-3H5z"/>', res: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', vid: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>' };
+const IC = { clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', weather: '<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.500 4.300 4.300 0 0 0 7 18z"/>', bm: '<path d="M6 4h12v16l-6-4-6 4z"/>', cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', sto: '<rect x="4" y="5" width="16" height="6" rx="1.500"/><rect x="4" y="13" width="16" height="6" rx="1.500"/><path d="M8 8h.01M8 16h.01"/>', ai: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="3"/>', memo: '<path d="M6 4h9l4 4v12H6z"/><path d="M9 12h6M9 16h4"/>', th: '<path d="M5 6h14v10h-7l-4 3v-3H5z"/>', res: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', vid: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>', web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3.500 6 3.500 9s-.5 6-3.500 9c-3-3-3.500-6-3.500-9s.5-6 3.500-9z"/>', rec: '<path d="M6 3h8l4 4v14H6z"/><path d="M12 10v4l2.500 1.500"/>', tm: '<circle cx="12" cy="13.500" r="7.500"/><path d="M12 9.500v4M9.500 3h5"/>' };
 $$('.card .hd').forEach((h) => h.insertAdjacentHTML('afterbegin', `<span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24">${IC[h.closest('.card').dataset.card]}</svg></span>`));
 function wi(c, dark) {
   const sun = (x, y, k) => dark ? `<path transform="translate(${x} ${y}) scale(${k})" d="M2-8a8 8 0 1 0 6 11A7 7 0 0 1 2-8z" fill="#8f9bc4"/>` : `<g transform="translate(${x} ${y}) scale(${k})"><circle r="4.500" fill="#f0a63c"/><path d="M0-8v2M0 6v2M-8 0h2M6 0h2M-5.700-5.700l1.400 1.400M4.300 4.300l1.400 1.400M-5.700 5.700l1.400-1.400M4.300-4.300l1.400-1.400" stroke="#f0a63c" stroke-width="2" stroke-linecap="round"/></g>`;
@@ -102,7 +102,7 @@ function clock() {
 
 /* 카드 크기에 맞춰 안의 글자·아이콘·여백을 함께 줄이고 늘린다. 값은 글자가 보통 크기일 때의 [가로, 세로] 칸이며,
    이보다 작아지면 바로 줄고 커지면 조금씩 는다. 시계는 스스로 맞추고, 영상은 사이트가 그리므로 뺀다 */
-const COMFY = { weather: [10, 2], bm: [10, 3], cal: [10, 6], sto: [5, 2], ai: [5, 3], memo: [10, 6], res: [5, 2], th: [7, 2] };
+const COMFY = { weather: [10, 2], bm: [10, 3], cal: [10, 6], sto: [5, 2], ai: [5, 3], memo: [10, 6], res: [5, 2], th: [7, 2], rec: [5, 3], tm: [4, 2] };
 function fitCards() {
   if (!S.set) return; const u = parseFloat(getComputedStyle(document.documentElement).fontSize), fixed = getComputedStyle($('#laybtn')).display === 'none', wide = !$('#grid').classList.contains('cu') && matchMedia('(min-aspect-ratio:21/10) and (min-width:1600px)').matches, low = Math.min(1, Math.max(.7, 11.2 / u)), p = P();
   for (const c of $$('.card')) {
@@ -170,7 +170,14 @@ function bookmarks() {
 }
 const findItem = (id) => [...S.bm.tabs.flatMap((t) => t.items), ...S.bm.quick].find((i) => i.id === id);
 function openSite(u) { if (/^https?:\/\//i.test(u)) window.open(u, '_blank', 'noopener,noreferrer'); }
-async function go(id) { const i = findItem(id); if (!i) return; bounce(id); if (i.kind === 'web') return openSite(i.url); tell({ op: 'launching' }); const r = await api('launch', { id }); tell({ op: 'launched', exe: r.exe || [] }); toast(i.name + ' 실행'); }
+/* 창 프로그램 안에서 볼 수 있는 항목이면 그 주소. 프로그램이나 문서면 빈 글자 */
+const fileUrl = (p) => 'file:///' + p.replace(/\\/g, '/').split('/').map((x, n) => n ? encodeURIComponent(x) : x).join('/');
+const viewUrl = (i) => i.kind === 'web' ? i.url : /^[a-z]:.*\.(html?|pdf|svg)$/i.test(i.path || '') ? fileUrl(i.path) : '';
+/* 여는 곳. Home Desk와 단독 창은 창 프로그램(Windows)에서만 된다 */
+const inHost = (k) => k !== 'in' && k !== 'win' || (HOST && S.app), WHERE = () => [['in', 'Home Desk'], ['win', '단독 창'], ['chrome', '크롬'], ['edge', '엣지'], ['out', '기본 브라우저']].filter(([k]) => inHost(k)), sitesAt = () => inHost(S.set.sites) ? S.set.sites : 'out';
+async function openIn(u, w) { tell({ op: 'launching' }); const r = await api('site', { url: u, with: w }); tell({ op: 'launched', exe: r.exe || [] }); }
+const whereField = (i) => !i || viewUrl(i) ? field('여는 곳', `<select name="open"><option value="">기본값${!i || i.kind === 'web' || /\.html?$/i.test(i.path || '') ? ` (${WHERE().find((w) => w[0] === sitesAt())[1]})` : ' (기본 프로그램)'}</option>${WHERE().map(([k, n]) => `<option value="${k}"${i && i.open === k ? ' selected' : ''}>${n}</option>`).join('')}</select>`) : '';
+async function go(id) { const i = findItem(id); if (!i) return; bounce(id); const u = viewUrl(i), own = u && (i.open || (i.kind === 'web' || /\.html?$/i.test(i.path) ? sitesAt() : 'out')), to = own && inHost(own) ? own : 'out'; if (to === 'chrome' || to === 'edge') return openIn(u, to); if (to === 'in') return lookAt(u, i.name); if (to === 'win') return tell({ op: 'web-win', url: u }); if (i.kind === 'web') return openSite(i.url); tell({ op: 'launching' }); const r = await api('launch', { id }); tell({ op: 'launched', exe: r.exe || [] }); toast(i.name + ' 실행'); }
 async function bm(body) {
   const d = await api('bookmarks', body); S.bm = d.bookmarks;
   if (body.op === 'add_tab') S.tab = S.bm.tabs.findIndex((t) => t.id === d.tab);
@@ -210,17 +217,17 @@ const SAVE = '<span class="sp"></span><button type="button" class="b" data-act="
 async function pin(id, index, name) { await bm({ op: 'pin', id, index, name }); toast('빠른 실행에 넣었습니다. 즐겨찾기에도 그대로 있습니다'); }
 function addItem(q) {
   const have = q ? S.bm.tabs.map((t) => [t.name, t.items.filter((i) => !S.bm.quick.some((x) => x.src === i.id))]).filter((t) => t[1].length) : [];
-  sheet(q ? '빠른 실행에 추가' : `"${tab().name}"에 추가`, `${have.length ? field('즐겨찾기에서 고르기', `<select name="src"><option value="">고르지 않고 아래에 직접 적기</option>${have.map(([n, L]) => `<optgroup label="${esc(n)}">${L.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`) : ''}${field('이름', '<input name="name" autofocus placeholder="비워 두면 자동으로 정합니다">')}<div class="fs">${field('사이트 주소 또는 프로그램·파일 위치', '<input name="target" placeholder="https://… 또는 ' + (MAC ? '/Applications/…' : 'C:\\…') + '">')}<button type="button" class="b" data-act="pick">파일 찾기</button></div><p>사이트는 새 탭으로 열리고, 프로그램과 게임은 바로 실행됩니다. 문서와 HTML 파일은 기본 프로그램으로 열립니다. 아이콘은 자동으로 가져옵니다.</p>`, SAVE,
-    async () => { if (val('src')) { await pin(val('src'), undefined, val('name')); return dlg.close(); } if (!val('target')) throw Error('사이트 주소나 프로그램·파일 위치를 적어 주세요'); await bm({ op: 'add', tab: q ? 'quick' : tab().id, name: val('name'), target: val('target') }); dlg.close(); });
+  sheet(q ? '빠른 실행에 추가' : `"${tab().name}"에 추가`, `${have.length ? field('즐겨찾기에서 고르기', `<select name="src"><option value="">고르지 않고 아래에 직접 적기</option>${have.map(([n, L]) => `<optgroup label="${esc(n)}">${L.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</optgroup>`).join('')}</select>`) : ''}${field('이름', '<input name="name" autofocus placeholder="비워 두면 자동으로 정합니다">')}<div class="fs">${field('사이트 주소 또는 프로그램·파일 위치', '<input name="target" placeholder="https://… 또는 ' + (MAC ? '/Applications/…' : 'C:\\…') + '">')}<button type="button" class="b" data-act="pick">파일 찾기</button></div>${whereField()}<p>프로그램과 게임은 바로 실행됩니다. 문서는 기본 프로그램으로 열립니다. 아이콘은 자동으로 가져옵니다.</p>`, SAVE,
+    async () => { if (val('src')) { await pin(val('src'), undefined, val('name')); return dlg.close(); } if (!val('target')) throw Error('사이트 주소나 프로그램·파일 위치를 적어 주세요'); await bm({ op: 'add', tab: q ? 'quick' : tab().id, name: val('name'), target: val('target'), open: val('open') }); dlg.close(); });
 }
 function editItem(i) {
   const q = isQuick(i.id);
   sheet(q ? '빠른 실행 고치기' : '항목 고치기', `${field('이름', `<input name="name" value="${esc(i.name)}" autofocus>`)}${i.kind === 'web' ? field('사이트 주소', `<input name="target" value="${esc(i.url)}">`) : `<p>${esc(i.path || '바로가기로 실행되는 프로그램')}</p>`}
-<div class="fs">${q ? '' : field('색인', `<select name="tab">${S.bm.tabs.map((t) => `<option value="${t.id}"${t.items.some((x) => x.id === i.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}${field('아이콘 그림 바꾸기', '<input name="file" type="file" accept=".png,.jpg,.jpeg,.ico,.webp,.gif,.svg">')}</div>`,
+<div class="fs">${q ? '' : field('색인', `<select name="tab">${S.bm.tabs.map((t) => `<option value="${t.id}"${t.items.some((x) => x.id === i.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}${field('아이콘 그림 바꾸기', '<input name="file" type="file" accept=".png,.jpg,.jpeg,.ico,.webp,.gif,.svg">')}</div>${whereField(i)}`,
   '<button type="button" class="b" data-act="reicon">아이콘 다시 가져오기</button>' + (q || S.bm.quick.some((x) => x.src === i.id) ? '' : '<button type="button" class="b" data-act="qk-pin">빠른 실행에도 넣기</button>') + SAVE, async () => {
     const f = $('[name=file]', dlg).files[0], from = q ? '' : S.bm.tabs.find((t) => t.items.some((x) => x.id === i.id)).id;
     if (f) { if (f.size > 3e6) throw Error('3MB보다 작은 그림을 골라 주세요'); const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); }); await bm({ op: 'icon', id: i.id, data }); }
-    await bm({ op: 'rename', id: i.id, name: val('name'), target: val('target') }); if (!q && val('tab') !== from) await bm({ op: 'move', id: i.id, tab: val('tab') }); dlg.close();
+    await bm({ op: 'rename', id: i.id, name: val('name'), target: val('target'), ...($('[name=open]', dlg) ? { open: val('open') } : {}) }); if (!q && val('tab') !== from) await bm({ op: 'move', id: i.id, tab: val('tab') }); dlg.close();
   }); dlg.dataset.id = i.id;
 }
 const askName = (title, v, ok) => sheet(title, field('이름', `<input name="name" value="${esc(v)}" maxlength="60" autofocus>`), SAVE, async () => { await ok(val('name')); dlg.close(); });
@@ -253,6 +260,8 @@ dlg.addEventListener('change', (e) => {
   if (/^k(name|color|words)$/.test(nm)) { run(async () => { S.set = await api('settings', { kinds: readKinds() }); calendar(); }); return; }
   if (nm === 'autostart') { const b = e.target; run(async () => { try { b.checked = (await api('autostart', { on: b.checked })).on; toast(b.checked ? '이제 ' + PC + (MAC ? '을' : '를') + ' 켜면 이 프로그램이 자동으로 열립니다' : '자동 실행을 껐습니다'); } catch (x) { b.checked = !b.checked; throw x; } }); return; }
   if (nm === 'src') { for (const x of $$('[name=target],[data-act=pick]', dlg)) x.disabled = !!e.target.value; return; }
+  if (nm === 'webevery') { run(async () => { S.set = await api('pages', { op: 'every', every: +e.target.value }); webAt = Date.now(); }); return; }
+  if (nm === 'mirror') { run(async () => { const r = await api('backup', { root: e.target.value }); if (r.error) throw Error(r.error); toast(r.root ? r.folder + '에도 백업했습니다' : '다른 드라이브 백업을 껐습니다'); settings('etc'); }); return; }
   if (nm === 'every') { run(async () => { await saveThreads({ ...pn(), every: +e.target.value }); pane(); }); return; }
   if (nm === 'bgfile') { const L = [...e.target.files]; run(async () => { for (const [i, f] of L.entries()) { toast(`사진을 넣는 중입니다 (${i + 1}/${L.length})`); await bg({ op: 'add', data: await shrink(f) }); } }); return; }
   if (nm === 'dim' || nm === 'glass') { run(async () => { S.set = await api('background', { op: 'look', [nm]: +e.target.value }); }); return; }
@@ -269,7 +278,7 @@ function range() {
 async function calendar(force) {
   const [a, n] = range(), now = day(today()), lo = a < now ? a : now, hi = new Date(Math.max(plus(a, n), plus(now, 61))); drawCal();
   const key = S.calKey = Math.random();
-  try { const d = await api(`calendar?from=${iso(lo)}&to=${iso(hi)}${force ? '&force=1' : ''}`); if (key !== S.calKey) return; S.ev = d.events; S.mine = d.mine || []; S.calStatus = d.status; } catch (e) { say(e); }
+  try { const d = await api(`calendar?from=${iso(lo)}&to=${iso(hi)}${force ? '&force=1' : ''}`); if (key !== S.calKey) return; S.ev = d.events; if (iso(lo) <= today() && today() <= iso(hi)) S.near = d.events.filter((e) => !e.allday && e.start.slice(0, 10) >= today() && e.start.slice(0, 10) <= iso(plus(day(today()), 2))); S.mine = d.mine || []; S.calStatus = d.status; } catch (e) { say(e); }
   drawCal();
 }
 const live = () => S.notes.filter((n) => !n.trash);
@@ -344,7 +353,7 @@ function nextPay(s) {
 }
 let claudeInfo = {};
 const won = (n) => Math.round(n).toLocaleString('ko-KR') + '원';
-async function loadUsage() { try { S.usage = await api('usage'); } catch (e) { return; } drawAI(); }
+async function loadUsage() { try { S.usage = await api('usage'); } catch (e) { return; } drawAI(); remindAI(); }
 function drawAI() {
   $('#ai-tabs').innerHTML = ['AI 남은 양', '구독·결제'].map((n, i) => `<button class="tb${i === S.aiTab ? ' on' : ''}" data-act="ai-tab" data-i="${i}" aria-pressed="${i === S.aiTab}">${n}</button>`).join('');
   const rank = { 주간: 0, '5시간': 1 }, use = () => `<div class="ais">${AIS.map(([k, n, c]) => {
@@ -436,7 +445,8 @@ function noteDialog(n, seed) {
 const askNotify = () => { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); };
 function remind() {
   const now = new Date(), hm = pad(now.getHours()) + ':' + pad(now.getMinutes()); let done = {}; try { done = JSON.parse(localStorage.hdDone || '{}'); } catch (e) { /* 저장소를 못 써도 알림은 띄운다 */ }
-  for (const n of live()) { const k = n.id + n.due + n.time; if (n.due === today() && n.time && !n.done && n.time <= hm && !done[k]) { done[k] = 1; toast('알림: ' + title(n)); if (window.Notification && Notification.permission === 'granted') new Notification(me(), { body: title(n), tag: k }); } }
+  for (const n of live()) { const k = n.id + n.due + n.time; if (n.due === today() && n.time && !n.done && n.time <= hm && !done[k]) { done[k] = 1; notify(title(n), '메모 알림', k); } }
+  remindEvents(done);
   try { localStorage.hdDone = JSON.stringify(Object.fromEntries(Object.entries(done).slice(-200))); } catch (e) { /* 위와 같음 */ }
 }
 function exportNotes() {
@@ -451,7 +461,7 @@ const tell = (m) => { if (HOST) HOST.postMessage(m); };
 const pn = () => { const t = S.set.threads; return { ...t, side: t.side || 'right', width: t.width || 460, wide: t.wide || 900, broad: t.broad || 1618, open: Array.isArray(t.open) ? t.open : t.open === false ? [] : ['threads', 'gemini'], away: t.away || [], layout: t.layout || 'stack', layout2: t.layout2 || 'stack', cuts: t.cuts || [50, 50, 50, 50], shares: { threads: 55, gemini: 50, ...t.shares } }; };
 /* change: 방금 고른 것. 창 프로그램이 화면에 들어가는지 보고, 안 되면 까닭을 알린 뒤 그대로 둔다. 정해진 배치는 창 프로그램이 돌려주어 그때 저장한다 */
 function pane(k, url, change) { const t = { ...pn(), ...change }, m = { op: 'threads', side: t.side, width: t.width, wide: t.wide, broad: t.broad, open: t.open, away: t.away, layout: t.layout, layout2: t.layout2, cuts: t.cuts, shares: t.shares, every: t.every ?? 600 }; if (change) m.ask = true; if (url) { m.pane = k; m.url = url; } tell(m); }
-if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), ...t }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } if (d.glide) { glideBy = Date.now() + 700; glide(); } if (d.bye && !still()) document.body.animate({ opacity: [1, 0], transform: ['none', 'scale(.96)'] }, { duration: 200, easing: 'ease-in', fill: 'forwards' }); if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
+if (HOST) HOST.addEventListener('message', (e) => { const d = e.data || {}, t = d.threads; if (!S.set) return; if (t) saveThreads({ ...pn(), ...t }).catch(say); if ('full' in d) setFull(d.full); if (d.wins) { S.wins = d.wins; wins(); } heard(d); if (d.glide) { glideBy = Date.now() + 700; glide(); } if (d.bye && !still()) document.body.animate({ opacity: [1, 0], transform: ['none', 'scale(.96)'] }, { duration: 200, easing: 'ease-in', fill: 'forwards' }); if (d.outside) run(() => api('dock', { pane: d.outside, side: pn().side, open: true })); });
 /* 아래 막대: 전체 화면이라 Windows 작업 표시줄이 가려질 때만 나온다 */
 /* 막대를 Windows 작업 표시줄이 있던 높이에 맞춘다. 그러면 다른 프로그램을 최대화해도 막대가 그대로 보인다 */
 const strip = () => { const h = screen.height - screen.availHeight; document.documentElement.style.setProperty('--strip', h >= 40 && h <= 110 ? `${h - 10}px` : '2.7rem'); };
@@ -464,12 +474,111 @@ const net = () => { $('#tk-net').classList.toggle('bad', !navigator.onLine); $('
 addEventListener('online', net); addEventListener('offline', net);
 
 /* 영상 카드: 사이트는 카드 안에 직접 넣을 수 없어, 독립 창이 카드 자리에 맞춰 화면을 얹는다 */
+const last = {};
+/* 얹을 것 하나의 자리를 알린다. 바뀌었을 때만 보낸다 */
+function put(id, url, el, show) {
+  const b = el.getBoundingClientRect(), r = devicePixelRatio, over = $$('.pop').some((p) => { if (getComputedStyle(p).display === 'none') return false; const q = p.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
+  const m = { op: 'web', id, url, show: show && !!b.width && !over, x: Math.round(b.left * r), y: Math.round(b.top * r), w: Math.round(b.width * r), h: Math.round(b.height * r) }, t = url ? JSON.stringify(m) : '';
+  if (t !== (last[id] || '')) { last[id] = t; tell(m); } if (url) el.classList.toggle('up', m.show || el.classList.contains('up'));
+}
+const nowPage = () => S.set.pages.list.find((x) => x.id === S.set.pages.now);
+function placeWebs() {
+  const free = getComputedStyle(dlg).display === 'none', g = nowPage();
+  put('card', HOST && g && shown('web') ? g.url : '', $('#web'), free && !S.at && !S.lay && !moving);
+  const b = stage.firstElementChild; for (const t of S.sites) put(t.id, t.url, b, free && t.id === S.at && !rise);
+}
 let vlast = '';
 function placeVideo() {
-  if (!HOST || !S.set) return; const k = S.set.off.includes('vid') ? '' : S.set.video, b = $('#vid').getBoundingClientRect();
+  if (!HOST || !S.set) return; placeWebs(); const k = S.set.off.includes('vid') ? '' : S.set.video, b = $('#vid').getBoundingClientRect();
   const gone = (x) => getComputedStyle(x).display === 'none', over = $$('.pop').some((p) => { if (gone(p)) return false; const q = p.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
-  const m = { op: 'video', site: k || '', show: !!b.width && gone(dlg) && !S.lay && !over && !moving, x: Math.round(b.left * devicePixelRatio), y: Math.round(b.top * devicePixelRatio), w: Math.round(b.width * devicePixelRatio), h: Math.round(b.height * devicePixelRatio) }, t = JSON.stringify(m);
+  const m = { op: 'video', site: k || '', show: !!b.width && gone(dlg) && !S.at && !S.lay && !over && !moving, x: Math.round(b.left * devicePixelRatio), y: Math.round(b.top * devicePixelRatio), w: Math.round(b.width * devicePixelRatio), h: Math.round(b.height * devicePixelRatio) }, t = JSON.stringify(m);
   if (t !== vlast) { vlast = t; tell(m); } if (k && m.show) $('#vid').classList.add('up');
+}
+/* ── 열어 둔 사이트 ── 위쪽 색인으로 메인 화면과 오간다. 누른 자리에서 커지고, 다 커지면 그 자리에 사이트가 나온다 */
+const stage = $('#stage'), site = (id) => S.sites.find((t) => t.id === id); S.sites = []; S.at = ''; let rise = false, seq = 0;
+function lookAt(url, name) {
+  let t = S.sites.find((x) => x.url === url);
+  if (!t) { if (S.sites.length >= 8) return toast('사이트는 8개까지 열어 둡니다. 쓰지 않는 것을 닫아 주세요'); t = { id: 's' + ++seq, url, name: name || '', place: '' }; S.sites.push(t); stage.firstElementChild.classList.remove('up'); }
+  siteGo(t.id);
+}
+function siteGo(id) {
+  const was = S.at; S.at = id;
+  if (id && !was) { scrollTo(0, 0); drawSites(); document.documentElement.classList.add('atsite'); const b = stage.parentNode.getBoundingClientRect(), at = press && Date.now() - press[2] < 4000; stage.style.transformOrigin = at ? `${press[0] - b.left}px ${press[1] - b.top}px` : ''; rise = true; setTimeout(() => { rise = false; placeVideo(); }, still() ? 0 : 430); }
+  document.documentElement.classList.toggle('atsite', !!id); stage.classList.toggle('on', !!id); drawSites(); placeVideo();
+}
+function siteEnd(id, keep) {   // keep: 창 프로그램이 이미 치웠거나 단독 창으로 옮긴 것
+  const i = S.sites.findIndex((t) => t.id === id); if (i < 0) return; S.sites.splice(i, 1); delete last[id]; if (!keep) tell({ op: 'web', id, url: '', show: false, x: 0, y: 0, w: 0, h: 0 });
+  if (S.at === id) siteGo((S.sites[i] || S.sites[i - 1] || { id: '' }).id); else drawSites();
+}
+function drawSites() {
+  const el = $('#sites'), t = site(S.at); el.hidden = !S.sites.length;
+  el.innerHTML = `<div class="sts"><div class="st home${t ? '' : ' on'}"><button data-act="site" data-id="" aria-pressed="${!t}">메인 화면</button></div>${S.sites.map((x) => { const n = esc(x.name || x.title || x.place || '여는 중'); return `<div class="st${x === t ? ' on' : ''}"><button class="el" data-act="site" data-id="${x.id}" aria-pressed="${x === t}" title="${n}">${n}</button><button class="x" data-act="site-end" data-id="${x.id}" title="닫기" aria-label="${n} 닫기">×</button></div>`; }).join('')}</div>`
+    + (t ? `<div class="sta"><span class="el">${esc(t.place)}</span><button class="b" data-act="site-do" data-k="back" title="뒤로" aria-label="뒤로"${t.back ? '' : ' disabled'}>←</button><button class="b" data-act="site-do" data-k="reload" title="새로고침" aria-label="새로고침">↻</button><button class="b" data-act="site-do" data-k="window">단독 창으로</button><button class="b" data-act="site-do" data-k="browser">브라우저로</button></div>` : '');
+  const on = $('.st.on', el); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function heard(d) {   // 창 프로그램이 알려 온 것
+  if (d.app) S.app = d.app;
+  if (d.web) { const w = d.web, t = site(w.id); if (t) { Object.assign(t, { place: w.place, title: w.title, back: w.back }); drawSites(); } if (w.id === 'card' && S.webBack !== w.back) { S.webBack = w.back; webCard(); } }
+  if (d.webin) { S.sites.push(d.webin); last[d.webin.id] = 'x'; siteGo(d.webin.id); }
+  if (d.webopen) lookAt(d.webopen);
+  if (d.webend) siteEnd(d.webend);
+  if (d.webbad) { toast('열 수 없는 주소이거나, 파일을 옮겼거나 지웠습니다'); siteEnd(d.webbad, true); }
+}
+/* ── 웹 카드 ── */
+function webCard() {
+  const g = S.set.pages, n = nowPage(), L = g.list; for (const q of ['#web-back', '#web-again', '#web-big']) $(q).hidden = !HOST || !n || (q === '#web-back' && !S.webBack);
+  $('#web-tabs').innerHTML = HOST && L.length > 1 ? L.map((x) => `<button data-act="web-pick" data-id="${x.id}" class="${x.id === g.now ? 'on' : ''}" aria-pressed="${x.id === g.now}">${esc(x.name)}</button>`).join('') : '';
+  const key = HOST && n ? n.id : ''; if (key && $('#web').dataset.key === key) return placeVideo(); $('#web').dataset.key = key; $('#web').classList.remove('up');
+  $('#web').innerHTML = key ? '<p>여는 중입니다…</p>' : L.length ? `<div class="wpick">${L.map((x) => `<button data-act="web-pick" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>` : '<div class="wpick"><button data-act="web-open">띄울 사이트나 파일 고르기</button></div>'; placeVideo();
+}
+const webs = async (b) => { S.set = await api('pages', b); S.webBack = false; webCard(); };
+function webDialog() {
+  const g = S.set.pages, EV = [[0, '안 함'], [60, '1분마다'], [300, '5분마다'], [600, '10분마다'], [1800, '30분마다'], [3600, '1시간마다']];
+  sheet('웹 카드에 띄울 화면', `${g.list.length ? `<div class="clist">${g.list.map((x) => `<div><b class="el">${esc(x.name)}</b><small class="el">${esc(x.url.startsWith('file:') ? '파일' : new URL(x.url).host)}</small><button type="button" class="b s red" data-act="web-drop" data-id="${x.id}">빼기</button></div>`).join('')}</div>` : ''}<div class="fs">${field('이름', '<input name="name" maxlength="30" placeholder="비워 두면 자동으로 정합니다">')}</div><div class="fs">${field('사이트 주소 또는 HTML·PDF 파일 위치', '<input name="target" autofocus placeholder="https://… 또는 ' + (MAC ? '/Users/…' : 'D:\\…') + '">')}<button type="button" class="b" data-act="pick">파일 찾기</button><button class="b dark">넣기</button></div>${line2('새로 고침', '읽거나 적는 중이면 건너뜁니다', `<select name="webevery" aria-label="새로 고침">${EV.map(([k, n]) => `<option value="${k}"${k === g.every ? ' selected' : ''}>${n}</option>`).join('')}</select>`)}<p>로그인이 필요한 사이트는 카드에서 처음 한 번 로그인합니다. 크롬의 로그인과는 따로입니다.</p>`, '', async () => { if (!val('target')) throw Error('사이트 주소나 파일 위치를 적어 주세요'); await webs({ op: 'add', name: val('name'), target: val('target') }); dlg.close(); });
+}
+const line2 = (name, help, control) => `<div class="sl"><div><b>${name}</b>${help ? `<small>${help}</small>` : ''}</div>${control}</div>`;
+let webAt = Date.now();
+function webTick() { const e = S.set.pages.every; if (HOST && e && nowPage() && shown('web') && Date.now() - webAt > e * 1000) { webAt = Date.now(); tell({ op: 'web-do', id: 'card', act: 'again' }); } }
+
+/* ── 최근 파일 ── */
+const REC = { 문서: '#2b62c9', 표: '#1f7a5c', 그림: '#a63d78', '영상·소리': '#6a4bb5', '그 밖': '#45526a' };
+async function recent() { if (!shown('rec') || document.hidden) return; try { const d = await api('recent'); S.rec = d.files; S.recDirs = d.folders; drawRec(); } catch (e) { if (!S.rec) $('#rec').innerHTML = `<p class="empty">${esc(e.message)}</p>`; } }
+function drawRec() {
+  const L = S.rec, k = S.recKind; if (!L) { $('#rec').innerHTML = '<p class="empty">찾는 중입니다…</p>'; return; }
+  $('#rec-tabs').innerHTML = ['', ...Object.keys(REC).filter((x) => L.some((f) => f.kind === x))].map((x) => `<button data-act="rec-kind" data-k="${x}" class="${x === (k || '') ? 'on' : ''}" aria-pressed="${x === (k || '')}">${x || '전체'}</button>`).join('');
+  $('#rec').innerHTML = L.filter((f) => !k || f.kind === k).map((f) => `<button class="rf" data-act="rec-go" data-id="${f.id}" title="${esc(f.name + '\n' + f.folder)}"><i style="background:${REC[f.kind]}">${esc(f.name.split('.').pop().toUpperCase())}</i><b class="el">${esc(f.name)}</b><small class="el">${esc(f.folder)}</small><small>${ago(f.at)}</small></button>`).join('') || `<p class="empty">${S.recDirs.length ? '최근에 고친 문서나 그림이 없습니다.' : '위의 폴더 단추로 살펴볼 폴더를 골라 주세요.'}</p>`;
+}
+const recDialog = () => sheet('최근 파일을 찾을 폴더', `<div class="clist">${S.recDirs.map((p) => `<div><b class="el" title="${esc(p)}">${esc(p)}</b><button type="button" class="b s red" data-act="rec-drop" data-p="${esc(p)}">빼기</button></div>`).join('') || '<p>아직 고른 폴더가 없습니다.</p>'}</div><div class="fs">${field('폴더 위치', '<input name="target" autofocus placeholder="' + (MAC ? '/Users/…' : 'D:\\작업') + '">')}<button type="button" class="b" data-act="pick-dir">폴더 찾기</button><button class="b dark">넣기</button></div><p>고른 폴더와 그 안에서 최근에 고친 문서, 표, 그림, 영상을 보여 줍니다. 프로그램 파일은 나오지 않고, 목록은 저장하지 않습니다.${MAC ? '' : ' Windows의 최근 항목 기록이 켜져 있으면 그것도 함께 보여 줍니다.'}</p>`, '', async () => { const d = await api('recent/folders', { op: 'add', path: val('target') }); S.rec = d.files; S.recDirs = d.folders; drawRec(); recDialog(); });
+
+/* ── 타이머 ── 남은 시간은 끝나는 시각으로 적어 두어, 화면을 새로 열어도 이어진다 */
+const T = (() => { try { return JSON.parse(localStorage.hdTimer) || {}; } catch (e) { return {}; } })(); let ring = null;
+const keepT = () => { try { localStorage.hdTimer = JSON.stringify(T); } catch (e) { /* 저장하지 못해도 이 화면에서는 돈다 */ } };
+const mmss = (s) => s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+function chime() { if (!ring) return; try { ring.resume(); [0, .22, .44, 1.1, 1.32, 1.54].forEach((at, n) => { const o = ring.createOscillator(), g = ring.createGain(), t = ring.currentTime + at; o.type = 'sine'; o.frequency.value = [880, 1108.7, 1318.5][n % 3]; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.22, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .9); o.connect(g).connect(ring.destination); o.start(t); o.stop(t + 1); }); } catch (e) { /* 소리를 못 내도 알림은 뜬다 */ } }
+function timer(draw) {
+  if (T.end && Date.now() >= T.end) { const late = Date.now() - T.end; T.end = 0; T.left = 0; T.done = true; keepT(); draw = true; if (late < 6e5) { chime(); notify('타이머가 끝났습니다', `${Math.round(T.total / 60)}분`, 'timer'); } }
+  if (!shown('tm')) return; const left = T.end ? Math.max(0, Math.ceil((T.end - Date.now()) / 1000)) : T.left ?? 0, box = $('#tm');
+  if (draw || !box.firstChild) { box.classList.toggle('done', !!T.done); box.innerHTML = `<strong></strong><div class="tmb"><u></u></div><div class="tmp">${T.end || T.left ? `<button class="b s on" data-act="tm-go">${T.end ? '잠깐 멈춤' : '이어서'}</button><button class="b s" data-act="tm-end">그만</button>` : [5, 10, 25, 50].map((m) => `<button class="b s" data-act="tm-set" data-m="${m}">${m}분</button>`).join('') + '<button class="b s" data-act="tm-own">직접</button>'}</div>`; }
+  $('strong', box).textContent = mmss(left); $('u', box).style.width = T.total ? left / T.total * 100 + '%' : '0'; $('#tm-sub').textContent = T.end ? new Date(T.end).toTimeString().slice(0, 5) + '에 끝남' : T.done ? '끝났습니다' : '';
+}
+function startTimer(sec) { Object.assign(T, { total: sec, end: Date.now() + sec * 1000, left: 0, done: false }); ring = ring || new AudioContext(); askNotify(); keepT(); timer(true); }
+
+/* ── 알림 ── 이 프로그램이 켜져 있을 때만 뜬다 */
+function notify(title, body, tag) { toast(body ? `${title} · ${body}` : title); if (window.Notification && Notification.permission === 'granted') new Notification(title, { body, tag }); }
+function remindEvents(done) {
+  const lead = S.set.remind.event; if (lead < 0) return; const now = Date.now();
+  for (const e of S.near || []) { const at = new Date(e.start).getTime(), k = 'ev' + e.uid + e.start; if (now < at - lead * 6e4 || now >= at + 6e4 || done[k]) continue; done[k] = 1; const m = Math.ceil((at - now) / 6e4); notify(e.title, (m > 0 ? m + '분 뒤, ' : '지금, ') + e.start.slice(11) + (e.place ? ' · ' + e.place.split('\n')[0] : ''), k); }
+}
+/* 절반 넘게 쓴 한도가 새로 채워졌을 때와, 20% 아래로 떨어졌을 때 한 번씩 */
+function remindAI() {
+  if (!S.set.remind.ai) return; let st = {}; try { st = JSON.parse(localStorage.hdAi || '{}'); } catch (e) { /* 처음이면 비어 있다 */ } const now = Date.now() / 1000;
+  for (const [k, n] of AIS) for (const w of (S.usage[k] || {}).windows || []) {
+    const id = k + w.label, was = st[id]; if (was && !was.told && now >= was.reset && was.pct >= 50) { was.told = true; if (now - was.reset < 7200) notify(`${n} ${w.label} 한도가 새로 채워졌습니다`, '', 'ai' + id); }
+    if (!w.reset || w.renewed || w.reset <= now) continue; const same = was && Math.abs(was.reset - w.reset) < 900, low = 100 - w.pct < 20;
+    if (low && was && !(same && was.low)) notify(`${n} ${w.label} 한도가 ${Math.round(100 - w.pct)}% 남았습니다`, until(w) + ' 뒤 초기화', 'low' + id);
+    st[id] = { reset: w.reset, pct: w.pct, low: low || !!(same && was.low) };
+  }
+  try { localStorage.hdAi = JSON.stringify(st); } catch (e) { /* 위와 같음 */ }
 }
 function video() {
   const k = HOST ? S.set.video : ''; $('#vid-back').hidden = !k;
@@ -499,14 +608,15 @@ const named = () => { $('#me').textContent = document.title = me(); tell({ op: '
 const rename = () => sheet('이름 바꾸기', field('화면 왼쪽 위와 창 제목에 나올 이름', `<input name="name" value="${esc(me())}" maxlength="30" autofocus>`) + (MAC ? '' : '<p>바탕화면 바로가기의 이름은 그대로입니다. 바로가기는 F2로 바꿔도 잘 열립니다.</p>'), SAVE, async () => { S.set = await api('settings', { name: val('name') }); named(); drawPC(); dlg.close(); });
 
 /* ── 설정 ── */
+const NEED = '2.15.0';   // 이 화면이 필요로 하는 창 프로그램의 판. app/HomeDesk.cs를 고치면 함께 올린다
 const DEPTH = [['flat', '없음'], ['soft', '은은하게'], ['float', '떠 있는 느낌'], ['slab', '두께가 있는 판'], ['puffy', '도톰한 양각']];
 const depth = () => { document.documentElement.dataset.depth = S.set.depth; };
 const chips = (act, L, v) => `<div class="chips">${L.map(([k, n]) => `<button type="button" data-act="${act}" data-k="${k}" class="${k === v ? 'on' : ''}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>`;
 const pick = (act, v) => $$(`[data-act=${act}]`, dlg).forEach((b) => { const o = b.dataset.k === String(v); b.classList.toggle('on', o); b.setAttribute('aria-pressed', o); });
-const PARTS = [['look', '화면'], ['cal', '일정'], ['side', '옆 화면'], ['ai', 'AI'], ['etc', '일반']], PART_OF = { cals: 'cal', kinds: 'cal' };
+const PARTS = [['look', '화면'], ['cal', '일정'], ['bell', '알림'], ['side', '옆 화면'], ['ai', 'AI'], ['etc', '일반']], PART_OF = { cals: 'cal', kinds: 'cal' };
 /* 설정: 왼쪽에서 항목을 고르면 오른쪽에 그 내용만 나온다 */
 async function settings(to) {
-  claudeInfo = await api('claude').catch(() => ({})); const s = S.set, boot = await api('autostart').catch(() => ({})); S.part = PART_OF[to] || to || S.part || 'look';
+  claudeInfo = await api('claude').catch(() => ({})); const s = S.set, [boot, bak] = await Promise.all([api('autostart').catch(() => ({})), api('backup').catch(() => ({ drives: [] }))]); S.part = PART_OF[to] || to || S.part || 'look';
   const line = (name, help, control) => `<div class="sl"><div><b>${name}</b>${help ? `<small>${help}</small>` : ''}</div>${control}</div>`;
   const B = {
     look: line('글자·아이콘 크기', '카드마다 다시 크기에 맞춰집니다', chips('scale', [[.9, '아주 작게'], [1, '작게'], [1.12, '보통'], [1.25, '크게']], s.scale))
@@ -515,14 +625,15 @@ async function settings(to) {
     cal: `<h3 id="kinds">일정 종류와 색</h3><p>제목에 낱말이 들어 있으면 그 색이 됩니다. 일정을 눌러 직접 고를 수도 있습니다.</p>${s.kinds.map((k, i) => `<div class="krow" data-id="${esc(k.id)}"><input type="color" name="kcolor" value="${esc(k.color)}" aria-label="색"><input name="kname" value="${esc(k.name)}" aria-label="종류 이름" maxlength="20"><input name="kwords" value="${esc(k.words.join(', '))}" aria-label="낱말" placeholder="낱말: 회의, 미팅"><button type="button" class="b red" data-act="kind-drop" data-i="${i}">삭제</button></div>`).join('')}<div><button type="button" class="b" data-act="kind-add">종류 추가</button></div>
 <h3 id="cals">구글 캘린더</h3>${s.calendars.map((c) => `<div class="crow"><input type="color" name="color" data-cal="${c.id}" value="${esc(c.color)}" aria-label="색"><input name="name" data-cal="${c.id}" value="${esc(c.name)}" aria-label="이름"><label class="ck"><input type="checkbox" name="on" data-cal="${c.id}"${c.on ? ' checked' : ''}>표시</label><button type="button" class="b red" data-act="cal-drop" data-id="${c.id}">연결 끊기</button></div>${(S.calStatus.find((x) => x.id === c.id) || {}).error ? `<p class="err">${esc(S.calStatus.find((x) => x.id === c.id).error)}</p>` : ''}`).join('')}
 <details${s.calendars.length ? '' : ' open'}><summary>캘린더 연결하기</summary><p>${PC} 브라우저에서 구글 캘린더 → 설정 → 왼쪽의 내 캘린더 이름 → <b>캘린더 통합</b> → <b>iCal 형식의 비공개 주소</b>를 복사해 붙여넣으세요. 비밀번호처럼 다루며, ${MAC ? '이 Mac에서 내 계정만 읽을 수 있는 폴더에 저장합니다' : '이 PC에만 암호화해 저장합니다'}.</p><div class="fs"><input type="color" name="ccolor" value="#1f4fc4" aria-label="색">${field('이름', '<input name="cname" placeholder="예: 업무">')}<label class="f" style="flex:2"><span>비공개 주소</span><input name="curl" type="password" autocomplete="off" placeholder="https://calendar.google.com/…/basic.ics"></label><button type="button" class="b dark" data-act="cal-save">연결</button></div></details>`,
+    bell: line('일정 시작 전에', '종일 일정은 알리지 않습니다', chips('ev-lead', [[-1, '안 함'], [0, '정각'], [5, '5분'], [10, '10분'], [30, '30분'], [60, '1시간']].map(([k, n]) => [String(k), n]), String(s.remind.event))) + line('AI 한도', '절반 넘게 쓴 한도가 새로 채워졌을 때와 20% 아래로 떨어졌을 때 알립니다. 자동으로 읽는 값에만 됩니다', chips('ai-tell', [['1', '알림'], ['0', '안 함']], s.remind.ai ? '1' : '0')) + '<p>메모에 정한 시각도 여기서 함께 알립니다. 알림은 이 프로그램이 켜져 있을 때만 뜹니다.</p>',
     side: line('붙이는 쪽', 'Threads와 AI는 위쪽 단추로 켜고 끕니다', chips('th-side', [['left', '왼쪽'], ['right', '오른쪽']], pn().side)) + line('Threads 새로 고침', '글을 읽거나 쓰는 중이면 건너뜁니다', `<select name="every" aria-label="Threads 새로 고침">${[[10, '10초마다'], [30, '30초마다'], [60, '1분마다'], [300, '5분마다'], [600, '10분마다'], [0, '안 함']].map(([k, n]) => `<option value="${k}"${k === (pn().every ?? 600) ? ' selected' : ''}>${n}</option>`).join('')}</select>`) + (HOST ? `<div class="thl">${arrange()}</div>` : ''),
     ai: line('Claude', claudeInfo.band ? 'handoff-band에서 ' + ago(claudeInfo.band) + '에 받음' : 'handoff-band가 값을 넘기면 자동으로 나옵니다', '<button type="button" class="b" data-act="ai" data-k="claude">직접 입력</button>')
       + (claudeInfo.linked ? line('터미널 Claude Code', '연결되어 있습니다', '<button type="button" class="b" data-act="claude-link">연결 끊기</button>') : claudeInfo.installed ? line('터미널 Claude Code', '상태줄에 기록 기능을 덧붙입니다. 쓰던 상태줄은 그대로 나옵니다', '<button type="button" class="b" data-act="claude-link" data-on="1">연결</button>') : '')
       + line('ChatGPT', 'Codex가 있으면 4분마다 읽습니다', '<button type="button" class="b" data-act="ai" data-k="chatgpt">직접 입력</button>') + line('Gemini', 'agy가 있으면 10분마다 읽습니다', '<button type="button" class="b" data-act="ai" data-k="gemini">직접 입력</button>'),
     etc: line('이름', esc(me()), '<button type="button" class="b" data-act="rename">바꾸기</button>') + line(MAC ? 'Mac을 켤 때 자동으로 열기' : 'PC를 켤 때 자동으로 열기', `${MAC ? 'Mac' : 'Windows'}에 로그인하면 바로 열립니다`, `<label class="ck"><input type="checkbox" name="autostart" aria-label="자동으로 열기"${boot.on ? ' checked' : ''}>켜기</label>`)
-      + line('날씨 지역', s.cities.map((c) => esc(c.name)).join(', '), '<button type="button" class="b" data-act="city-open">지역 고르기</button>') + line('메모 내보내기', '메모 전체를 마크다운 파일로 저장합니다', '<button type="button" class="b" data-act="notes-out">내보내기</button>') + `<p>버전 ${esc(S.version)} · 모든 내용은 이 ${PC}의 data 폴더에 저장되고, 하루 한 번 백업해 14일분을 남깁니다.</p>`,
+      + line('날씨 지역', s.cities.map((c) => esc(c.name)).join(', '), '<button type="button" class="b" data-act="city-open">지역 고르기</button>') + line('사이트를 여는 곳', '즐겨찾기 편집에서 하나씩 따로 정할 수도 있습니다', chips('site-in', WHERE(), sitesAt())) + line('다른 드라이브에도 백업', bak.root ? bak.error ? `<span class="err">${esc(bak.error)}</span>` : `${esc(bak.folder)}${bak.at ? ' · 마지막 ' + esc(bak.at) : ''}` : '디스크가 고장 나도 메모와 일정, 설정이 남습니다', `<select name="mirror" aria-label="백업할 드라이브"><option value="">안 함</option>${bak.drives.map((d) => `<option value="${esc(d.at)}"${d.at === bak.root ? ' selected' : ''}>${esc(d.name)} (${gb(d.free)} 남음)</option>`).join('')}${bak.root && !bak.drives.some((d) => d.at === bak.root) ? `<option value="${esc(bak.root)}" selected>${esc(bak.root)} (연결 안 됨)</option>` : ''}</select>`) + line('메모 내보내기', '메모 전체를 마크다운 파일로 저장합니다', '<button type="button" class="b" data-act="notes-out">내보내기</button>') + `<p>모든 내용은 이 ${PC}의 data 폴더에 저장되고, 하루 한 번 백업해 14일분을 남깁니다.</p>`,
   };
-  sheet('설정', `<div class="sets"><nav>${PARTS.map(([k, n]) => `<button type="button" data-act="part" data-k="${k}" class="${k === S.part ? 'on' : ''}" aria-pressed="${k === S.part}">${n}</button>`).join('')}</nav><div class="parts">${PARTS.map(([k]) => `<section data-part="${k}"${k === S.part ? '' : ' hidden'}>${B[k]}</section>`).join('')}</div></div>`, '', null, true);
+  sheet('설정', `<div class="sets"><nav>${PARTS.map(([k, n]) => `<button type="button" data-act="part" data-k="${k}" class="${k === S.part ? 'on' : ''}" aria-pressed="${k === S.part}">${n}</button>`).join('')}<div class="ver">버전 ${esc(S.version)}${HOST ? `<br>창 프로그램 ${esc(S.app || '옛 판')}${(S.app || '0') < NEED ? `<b>1_설치.bat을 다시 실행해 주세요</b>` : ''}` : ''}</div></nav><div class="parts">${PARTS.map(([k]) => `<section data-part="${k}"${k === S.part ? '' : ' hidden'}>${B[k]}</section>`).join('')}</div></div>`, '', null, true);
   if (to && $('#' + to)) $('#' + to).scrollIntoView();
 }
 
@@ -541,7 +652,8 @@ const bgBox = () => { const g = S.set.bg; return `<div class="bgs"><button type=
 const bg = async (b) => { S.set = await api('background', b); backdrop(); if ($('#bgbox')) $('#bgbox').innerHTML = bgBox(); };
 
 /* ── 카드 편집: [위, 왼쪽, 아래, 오른쪽] 칸 ── */
-const NAMES = { clock: '시계·날짜', weather: '날씨', bm: '즐겨찾기', cal: '일정·달력', sto: PC + ' 저장공간', res: PC + ' 리소스', ai: 'AI·구독', memo: '메모', th: 'Threads', vid: '영상' };
+const NAMES = { clock: '시계·날짜', weather: '날씨', bm: '즐겨찾기', cal: '일정·달력', sto: PC + ' 저장공간', res: PC + ' 리소스', ai: 'AI·구독', memo: '메모', th: 'Threads', vid: '영상', web: '웹', rec: '최근 파일', tm: '타이머' };
+const ADDED = ['web', 'rec', 'tm'], SPARE = () => Object.fromEntries(ADDED.map((k) => [k, [1, 1, 3, 5]]));   // 기본 배치에 없는 카드. 꺼낼 때 자리를 만든다
 // 숨긴 카드의 자리는 옆 카드가 채운다. 가로로 아주 긴 화면(30칸)은 WIDE를 쓴다
 const LEFT = (th, v, q) => {
   const L = { clock: [1, 1, 3, 5], weather: [1, 5, 3, 15], th: [10, 1, 13, 15], vid: [6, 1, 13, 10], res: [6, 10, 8, 15], bm: [3, 1, v ? 6 : th ? 7 : 9, 15] };
@@ -550,10 +662,10 @@ const LEFT = (th, v, q) => {
   if (th) return q ? { ...L, res: [7, 1, 10, 6], sto: [7, 6, 10, 10], ai: [7, 10, 10, 15] } : { ...L, sto: [7, 1, 10, 6], ai: [7, 6, 10, 15] };
   return q ? { ...L, res: [9, 1, 11, 6], sto: [11, 1, 13, 6], ai: [9, 6, 13, 15] } : { ...L, sto: [9, 1, 13, 6], ai: [9, 6, 13, 15] };
 };
-const shown = (k) => !S.set.off.includes(k), BASE = () => ({ ...LEFT(shown('th'), shown('vid'), shown('res')), cal: [1, 15, 7, 25], memo: [7, 15, 13, 25] });
-const WIDE = () => { const e = shown('th') ? 24 : 31; return { ...LEFT(false, shown('vid'), shown('res')), cal: [1, 15, 7, e], memo: [7, 15, 13, e], th: [1, 24, 13, 31] }; };
-const NARROW = { clock: 3, sto: 3, res: 3 };  // 내용이 적어 4칸보다 좁아도 되는 카드
-const P = () => S.set.pos || BASE();
+const shown = (k) => !S.set.off.includes(k), BASE = () => ({ ...SPARE(), ...LEFT(shown('th'), shown('vid'), shown('res')), cal: [1, 15, 7, 25], memo: [7, 15, 13, 25] });
+const WIDE = () => { const e = shown('th') ? 24 : 31; return { ...SPARE(), ...LEFT(false, shown('vid'), shown('res')), cal: [1, 15, 7, e], memo: [7, 15, 13, e], th: [1, 24, 13, 31] }; };
+const NARROW = { clock: 3, sto: 3, res: 3, tm: 3 };  // 내용이 적어 4칸보다 좁아도 되는 카드
+const P = () => S.set.pos ? { ...SPARE(), ...S.set.pos } : BASE();
 const others = (id, p) => Object.keys(p).filter((k) => k !== id && shown(k));
 const least = (k, ax) => ax ? NARROW[k] || 4 : 2, fits = (z, k) => z[2] - z[0] >= 2 && z[3] - z[1] >= least(k, 1);  // ax 0: 세로, 1: 가로
 const copy = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, [...v]])), cross = (a, b, ax) => a[1 - ax] < b[3 - ax] && b[1 - ax] < a[3 - ax];
@@ -615,7 +727,7 @@ function dropAt(from, id, r, c, swap) {
 }
 function hideCard(k) { const p = copy(P()); S.set.off.push(k); if (S.set.pos) { fillHole(p, k); S.set.pos = p; } }
 function showCard(k) {
-  S.set.off = S.set.off.filter((x) => x !== k); if (!S.set.pos) return; const p = copy(S.set.pos);
+  if (!S.set.pos && ADDED.includes(k)) S.set.pos = copy(P()); S.set.off = S.set.off.filter((x) => x !== k); if (!S.set.pos) return; const p = copy(P());
   for (let y = 1; y < 13; y++) for (let x = 1; x < 25; x++) { const z = emptyAt(p, k, y, x); if (z) { p[k] = z; S.set.pos = p; return; } }
   const size = (n) => (p[n][2] - p[n][0]) * (p[n][3] - p[n][1]), L = others(k, p).sort((a, b) => size(b) - size(a));
   for (const n of L) { const tall = p[n][2] - p[n][0] >= 4; for (const side of tall ? [2, 3] : [3, 2]) if (splitFor(p, n, k, side)) { S.set.pos = p; return; } }
@@ -702,8 +814,16 @@ const ACT = {
   win: (d) => tell({ op: 'win', id: d.id, end: !!d.end }),
   'cpu-temp': () => sheet('CPU 온도 연결', `<p>CPU 온도는 Windows가 일반 프로그램에 알려 주지 않습니다. 무료 프로그램 <b>LibreHardwareMonitor</b>를 켜 두면 이 프로그램이 그 값을 받아 옵니다.</p><p>1. 아래 단추로 공식 배포 페이지를 열어 최신판(0.9.5 이상)을 받고 압축을 풉니다. 그보다 낮은 판은 Windows 보안이 막는 드라이버를 쓰므로 받지 마세요.<br>2. LibreHardwareMonitor.exe를 마우스 오른쪽 단추로 눌러 <b>관리자 권한으로 실행</b>합니다. 센서용 드라이버(PawnIO)를 설치할지 물으면 설치합니다.<br>3. 메뉴의 <b>Options → Remote Web Server → Run</b>을 켭니다. 포트는 8085 그대로 둡니다.<br>4. <b>Options</b>에서 <b>Run On Windows Startup</b>, <b>Start Minimized</b>, <b>Minimize To Tray</b>도 켜 두면 다음부터 저절로 이어집니다.</p><p>Windows가 네트워크 접근을 허용할지 물으면 <b>취소</b>하세요. 이 PC 안에서만 쓰므로 필요 없습니다.</p>`, '<button type="button" class="b" data-act="close">닫기</button><span class="sp"></span><button type="button" class="b dark" data-act="site" data-u="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases">배포 페이지 열기</button>'),
   vid: async (d) => { if (!HOST) { openSite(VIDS.find((v) => v[0] === d.k)[2]); return; } S.set = await api('settings', { video: d.k }); video(); }, 'vid-back': () => tell({ op: 'video-back' }),
-  layout: () => { S.lay = !S.lay; layout(); }, 'lay-hide': (d) => { hideCard(d.k); layout(); saveLayout(); }, 'lay-reset': () => { S.set.pos = null; S.set.off = ['th']; layout(); saveLayout(); },
-  'lay-show': (d) => { showCard(d.k); layout(); saveLayout(); },
+  layout: () => { S.lay = !S.lay; layout(); }, 'lay-hide': (d) => { hideCard(d.k); layout(); saveLayout(); }, 'lay-reset': () => { S.set.pos = null; S.set.off = ['th', ...ADDED]; layout(); saveLayout(); },
+  'lay-show': (d) => { showCard(d.k); layout(); saveLayout(); if (d.k === 'rec') { drawRec(); recent(); } if (d.k === 'tm') timer(true); if (d.k === 'web') webCard(); },
+  site: (d) => siteGo(d.id), 'site-end': (d) => siteEnd(d.id), 'site-do': (d) => { const id = S.at; tell({ op: 'web-do', id, act: d.k }); if (d.k === 'window') siteEnd(id, true); if (d.k === 'browser') siteEnd(id); },
+  'web-do': (d) => tell({ op: 'web-do', id: 'card', act: d.k }), 'web-pick': async (d) => { const x = S.set.pages.list.find((p) => p.id === d.id); if (HOST) return webs({ op: 'pick', id: d.id }); if (x.url.startsWith('file:')) await api('pages', { op: 'open', id: d.id }); else openSite(x.url); },
+  'web-open': webDialog, 'web-drop': async (d) => { await webs({ op: 'drop', id: d.id }); webDialog(); }, 'web-big': () => { const g = nowPage(); lookAt(g.url, g.name); },
+  'rec-kind': (d) => { S.recKind = d.k; drawRec(); }, 'rec-open': () => { S.recDirs = S.recDirs || []; recDialog(); }, 'rec-go': async (d) => { tell({ op: 'launching' }); const r = await api('recent', { id: d.id }); tell({ op: 'launched', exe: r.exe || [] }); },
+  'rec-drop': async (d) => { const r = await api('recent/folders', { op: 'drop', path: d.p }); S.rec = r.files; S.recDirs = r.folders; drawRec(); recDialog(); }, 'pick-dir': async () => { const p = (await api('pick', { folder: true })).path; if (p && $('[name=target]', dlg)) $('[name=target]', dlg).value = p; },
+  'tm-set': (d) => startTimer(d.m * 60), 'tm-go': () => { if (T.end) { T.left = Math.max(1, Math.ceil((T.end - Date.now()) / 1000)); T.end = 0; } else { T.end = Date.now() + T.left * 1000; T.left = 0; } ring = ring || new AudioContext(); keepT(); timer(true); }, 'tm-end': () => { Object.assign(T, { end: 0, left: 0, done: false, total: 0 }); keepT(); timer(true); },
+  'tm-own': () => sheet('타이머', field('몇 분', '<input name="min" type="number" min="1" max="600" value="15" autofocus>'), SAVE.replace('>저장<', '>시작<'), () => { const m = +val('min'); if (!(m > 0 && m <= 600)) throw Error('1분부터 600분까지 적어 주세요'); startTimer(Math.round(m * 60)); dlg.close(); }),
+  'site-in': async (d) => { S.set = await api('settings', { sites: d.k }); pick('site-in', d.k); }, 'ev-lead': async (d) => { S.set = await api('settings', { remind: { ...S.set.remind, event: +d.k } }); pick('ev-lead', d.k); if (+d.k >= 0) askNotify(); }, 'ai-tell': async (d) => { S.set = await api('settings', { remind: { ...S.set.remind, ai: d.k === '1' } }); pick('ai-tell', d.k); if (d.k === '1') askNotify(); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'), pop = e.target.closest('.pop,#tk-power,#botbtn'); if (!pop || (b && b.closest('.pop') && pop.id !== 'bots')) hidePops(); if (b && ACT[b.dataset.act]) run(() => ACT[b.dataset.act](b.dataset)); });
 document.addEventListener('change', (e) => { const d = e.target.dataset; if (e.target.name === 'done' && e.target.closest('#mview')) run(() => note({ op: 'done', id: S.note, value: e.target.checked })); if (d.line) { const t = $('[name=text]', dlg), L = t.value.split('\n'); L[d.line] = L[d.line].replace(/^- \[[ x]\]/, e.target.checked ? '- [x]' : '- [ ]'); t.value = L.join('\n'); } });
@@ -723,7 +843,7 @@ async function beat() { try { await api('heartbeat', { tab: TAB }); if (miss > 2
 addEventListener('pagehide', () => { if (pend && pend.text.trim()) fetch('/api/notes', { method: 'POST', keepalive: true, headers: { 'X-HD-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(pend) }); });
 addEventListener('pagehide', () => navigator.sendBeacon('/api/tab-close', JSON.stringify({ tab: TAB, token: TOKEN })));
 addEventListener('pageshow', (e) => { if (e.persisted) beat(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { beat(); loadUsage(); storage(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { beat(); loadUsage(); storage(); recent(); } });
 
 /* 비·눈은 이 창을 보고 있을 때만 움직인다 */
 const calm = () => document.documentElement.classList.toggle('calm', !document.hasFocus()); addEventListener('focus', calm); addEventListener('blur', calm); calm();
@@ -734,10 +854,11 @@ run(async () => {
   const watch = (q, size, draw) => { let was = ''; new ResizeObserver(() => { if (!S.set) return; const m = open2(q, ...size); if (m !== was) { was = m; draw(); } }).observe($(q).closest('.index')); };
   watch('#wx', [46, 16], drawWx); watch('#ai-page', [34, 25], drawAI);
   const d = await api('state'); S.set = d.settings; S.bm = d.bookmarks; S.notes = d.notes.notes; S.subs = d.subs.subs; S.version = d.version;
-  named(); depth(); theme(S.set.theme); backdrop(); layout(); clock(); bookmarks(); threads(); video(); memos(); drawAI(); bmDrag(); layDrag(); if (HOST) { pane(); net(); $('#fullbtn').hidden = false; if (S.set.full) tell({ op: 'full', on: true }); } if (d.pending) icons();
+  named(); depth(); theme(S.set.theme); backdrop(); layout(); clock(); bookmarks(); threads(); tell({ op: 'web-clear' }); video(); webCard(); drawRec(); timer(true); memos(); drawAI(); bmDrag(); layDrag(); if (HOST) { pane(); net(); $('#fullbtn').hidden = false; if (S.set.full) tell({ op: 'full', on: true }); } if (d.pending) icons();
   reveal(); document.addEventListener('transitionend', (e) => { if (e.target.matches('dialog,.pop,.tray')) placeVideo(); });
+  new ResizeObserver(placeVideo).observe($('#web')); new ResizeObserver(placeVideo).observe(stage);
   new ResizeObserver(placeVideo).observe($('#vid')); new MutationObserver(placeVideo).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] }); addEventListener('resize', placeVideo); document.addEventListener('scroll', placeVideo, true);
   weather(); calendar(); storage(); sys(); setTimeout(sys, 2500); setInterval(sys, 4000); loadUsage(); remind(); api('claude').then((c) => { claudeInfo = c; drawAI(); }).catch(() => {});
-  let was = today(); setInterval(() => { clock(); remind(); placeVideo(); if (was !== today()) { if (S.day === was) { S.day = today(); S.month = S.day.slice(0, 7); } was = today(); backdrop(); memos(); drawAI(); calendar(); } }, 1000);
-  setInterval(weather, 15 * 6e4); setInterval(calendar, 10 * 6e4); setTimeout(loadUsage, 8000); setInterval(loadUsage, 6e4); setInterval(storage, 5 * 6e4);
+  let was = today(); setInterval(() => { clock(); remind(); timer(); webTick(); placeVideo(); if (was !== today()) { if (S.day === was) { S.day = today(); S.month = S.day.slice(0, 7); } was = today(); backdrop(); memos(); drawAI(); calendar(); } }, 1000);
+  setInterval(weather, 15 * 6e4); setInterval(calendar, 10 * 6e4); setTimeout(loadUsage, 8000); setInterval(loadUsage, 6e4); recent(); setInterval(recent, 12e4); setInterval(storage, 5 * 6e4);
 });

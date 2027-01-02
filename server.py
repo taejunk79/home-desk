@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from hd import VERSION, store
-from hd import cal, claudelink, dock, sensors, shortcuts, system, usage, weather
+from hd import cal, claudelink, dock, recent, sensors, shortcuts, system, usage, weather
 
 PORT = int(os.environ.get("HOMEDESK_PORT", "5077"))
 WEB = Path(__file__).resolve().parent / "web"
@@ -102,7 +102,8 @@ def words(v, n=20):
     return [str(x).strip()[:60] for x in v if str(x).strip()][:n]
 
 
-CARDS = ("clock", "weather", "bm", "cal", "sto", "ai", "memo", "th", "vid", "res")
+CARDS = ("clock", "weather", "bm", "cal", "sto", "ai", "memo", "th", "vid", "res", "web", "rec", "tm")
+ADDED = ("web", "rec", "tm")  # 나중에 생긴 카드. 예전 배치에는 자리가 없을 수 있다
 
 
 def clean_pos(p):
@@ -110,6 +111,8 @@ def clean_pos(p):
         return None
     out = {}
     for k in CARDS:
+        if k in ADDED and k not in p:
+            continue
         a, b, c, d = (int(x) for x in p[k])
         if not (1 <= a < c <= 13 and 1 <= b < d <= 25):
             raise ValueError("카드 배치가 올바르지 않습니다")
@@ -148,6 +151,11 @@ def set_settings(q):
             s["full"] = bool(q["full"])
         if "kinds" in q:
             s["kinds"] = [{"id": str(k.get("id") or store.new_id())[:20], "name": str(k["name"]).strip()[:20] or "종류", "color": color(k.get("color")), "words": words(k.get("words", []))} for k in q["kinds"][:12]]
+        if q.get("sites") in shortcuts.PLACES:
+            s["sites"] = q["sites"]
+        if "remind" in q:
+            r = q["remind"]
+            s["remind"] = {"event": int(num(r.get("event", 10), -1, 120)), "ai": bool(r.get("ai"))}
         if "threads" in q:
             t = q["threads"]
             s["threads"] = {"side": "left" if t.get("side") == "left" else "right", "width": int(num(t.get("width", 460), 320, 900)), "wide": int(num(t.get("wide", 900), 806, 2400)), "broad": int(num(t.get("broad", 1618), 806, 3600)),
@@ -378,12 +386,90 @@ def background(q):
     return public_settings()
 
 
+def pages(q):
+    """웹 카드에 띄울 것들."""
+    op = q.get("op")
+    with store.LOCK:
+        s = store.load("settings")
+        g = s["pages"]
+        it = next((x for x in g["list"] if x["id"] == q.get("id")), None)
+        if op == "add":
+            if len(g["list"]) >= 12:
+                raise ValueError("12개까지 넣을 수 있습니다")
+            it = shortcuts.page(str(q.get("name", "")), str(q.get("target", "")))
+            g["list"].append(it)
+            g["now"] = it["id"]
+        elif op == "every":
+            g["every"] = int(num(q.get("every"), 0, 86400))
+        elif op == "off":
+            g["now"] = ""
+        elif not it:
+            raise ValueError("항목을 찾을 수 없습니다")
+        elif op == "pick":
+            g["now"] = it["id"]
+        elif op == "drop":
+            g["list"].remove(it)
+            if g["now"] == it["id"]:
+                g["now"] = g["list"][0]["id"] if g["list"] else ""
+        elif op == "open":  # 창 프로그램이 아닐 때: 기본 프로그램이나 브라우저로 연다
+            t = shortcuts.local(it["url"])
+            if not t:
+                raise ValueError("파일이 아닙니다")
+            shortcuts.launch({"path": t})
+            return public_settings()
+        else:
+            raise ValueError("알 수 없는 요청입니다")
+        store.save("settings", s)
+    return public_settings()
+
+
+def backup(q=None):
+    """다른 드라이브에도 둘지. 프로그램이 있는 드라이브는 함께 고장 나므로 고를 수 없다."""
+    def same(a, b):
+        try:
+            return os.stat(a).st_dev == os.stat(b).st_dev
+        except OSError:
+            return False
+    roots = [d for d in shortcuts.drives() if not same(d["at"], store.DATA)]
+    if q is not None:
+        at = str(q.get("root") or "")
+        if at and at not in [d["at"] for d in roots]:
+            raise ValueError("드라이브를 찾을 수 없습니다")
+        with store.LOCK:
+            s = store.load("settings")
+            s["mirror"] = at
+            store.save("settings", s)
+        store.mirror(now=True)
+    return dict(store.mirrored(), drives=[{"name": d["name"], "at": d["at"], "free": d["free"]} for d in roots])
+
+
 def launch(q):
     it = shortcuts.find(store.load("bookmarks"), q.get("id"))[1]
     if not it or it["kind"] != "app":
         raise ValueError("프로그램을 찾을 수 없습니다")
     shortcuts.launch(it)
     return {"exe": shortcuts.exe_names(it)}
+
+
+def site(q):
+    """즐겨찾기의 사이트를 고른 브라우저로 연다."""
+    url, exe = str(q.get("url") or ""), {"chrome": "chrome.exe", "edge": "msedge.exe"}.get(q.get("with"))
+    name = {"chrome": "크롬", "edge": "엣지"}.get(q.get("with"))
+    if not exe:
+        raise ValueError("브라우저를 골라 주세요")
+    f = shortcuts.local(url)
+    if f and (Path(f).suffix.lower() not in shortcuts.WEBFILE or not Path(f).is_file()):
+        raise ValueError("파일을 찾을 수 없습니다: " + f)
+    url = Path(f).as_uri() if f else shortcuts.web_item("", url)["url"]
+    if shortcuts.MAC:
+        if not shortcuts.mac.opened("-a", {"chrome": "Google Chrome", "edge": "Microsoft Edge"}[q["with"]], url):
+            raise ValueError(name + "이 설치되어 있지 않습니다" if q["with"] == "chrome" else name + "가 설치되어 있지 않습니다")
+        return {}
+    path = browser(exe)
+    if not path:
+        raise ValueError(name + "을 찾지 못했습니다" if q["with"] == "chrome" else name + "를 찾지 못했습니다")
+    subprocess.Popen([path, url], close_fds=True)
+    return {"exe": [exe[:-4]]}
 
 
 def dock_threads(q):
@@ -406,11 +492,12 @@ GETS = {
     "usage": lambda q: usage.overview(),
     "claude": lambda q: dict(claudelink.status(), **usage.sources()),
     "system": lambda q: dict(system.usage(), **sensors.read()), "autostart": lambda q: autostart(),
+    "recent": lambda q: recent.overview(), "backup": lambda q: backup(),
     "scan": lambda q: shortcuts.scan("start" if q.get("where") == "start" else "desktop"),
 }
 POSTS = {
     "settings": set_settings, "calendars": calendars, "events": events, "autostart": autostart, "notes": notes, "subs": subs, "bookmarks": shortcuts.edit,
-    "launch": launch, "dock": dock_threads, "background": background, "pick": lambda q: {"path": shortcuts.pick_file()},
+    "launch": launch, "site": site, "recent": recent.launch, "recent/folders": recent.folders, "pages": pages, "backup": backup, "dock": dock_threads, "background": background, "pick": lambda q: {"path": shortcuts.pick_file(bool(q.get("folder")))},
     "usage/parse": lambda q: usage.parse_paste(str(q.get("text", ""))[:200000]), "usage": save_usage,
     "claude": lambda q: dict(claudelink.connect() if q.get("on") else claudelink.disconnect(), **usage.sources()),
 }
@@ -581,25 +668,31 @@ def running():
         return False
 
 
+def registry(root, key, name=""):
+    import winreg
+    try:
+        with winreg.OpenKey(getattr(winreg, root), key) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except OSError:
+        return ""
+
+
+def browser(exe):
+    """설치된 브라우저의 위치. 없으면 None."""
+    for root in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE") if sys.platform == "win32" else ():
+        path = registry(root, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exe).strip('"')
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
 def app_browser():
     """주소창 없는 창으로 띄울 브라우저. 기본 브라우저가 크롬이나 엣지면 그것을 쓴다."""
     if sys.platform != "win32":
         return None
-    import winreg
-
-    def read(root, key, name=""):
-        try:
-            with winreg.OpenKey(root, key) as k:
-                return winreg.QueryValueEx(k, name)[0]
-        except OSError:
-            return ""
-    user = read(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId")
-    for exe in (["msedge.exe", "chrome.exe"] if user.startswith("MSEdge") else ["chrome.exe", "msedge.exe"]):
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            path = read(root, r"Software\Microsoft\Windows\CurrentVersion\App Paths\\"[:-1] + exe).strip('"')
-            if path and os.path.exists(path):
-                return path
-    return None
+    user = registry("HKEY_CURRENT_USER", r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId")
+    both = ("msedge.exe", "chrome.exe") if user.startswith("MSEdge") else ("chrome.exe", "msedge.exe")
+    return browser(both[0]) or browser(both[1])
 
 
 def show(url, big=True):
@@ -647,9 +740,12 @@ def main():
     threading.Thread(target=lambda: (_quiet(store.backup_daily), _quiet(shortcuts.refresh if was < 6 else shortcuts.heal)), daemon=True).start()
     if a.open_browser:
         show(url)
-    watch = Watch(a.watch_pid)
+    watch, day = Watch(a.watch_pid), dt.date.today()
     try:
         while not (a.auto_exit and TABS.expired()):
+            if day != dt.date.today():  # 며칠씩 켜 두어도 날마다 백업한다
+                day = dt.date.today()
+                threading.Thread(target=_quiet, args=(store.backup_daily,), daemon=True).start()
             if watch.gone():
                 _quiet(taskbar)
                 TABS.forget()

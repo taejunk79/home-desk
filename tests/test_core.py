@@ -361,6 +361,84 @@ class Store(unittest.TestCase):
         self.assertEqual(store.load("notes")["notes"][0]["text"], "백업될 메모")
         self.assertTrue(list(Path(TMP).glob("notes.broken-*")))
 
+    def test_mirror(self):
+        """다른 드라이브 백업: 날짜 폴더만 정리하고, 드라이브가 빠져도 멈추지 않는다."""
+        d = Path(tempfile.mkdtemp())
+        s = store.load("settings"); keep = json.loads(json.dumps(s))
+        try:
+            s["mirror"] = str(d); store.save("settings", s)
+            base = d / store.MIRROR
+            for n in range(1, 21):
+                (base / ("2026-11-%02d" % n)).mkdir(parents=True)
+            (base / "내 폴더").mkdir()
+            store.mirror(now=True)
+            names = {p.name for p in base.iterdir()}
+            self.assertEqual((len(names), "내 폴더" in names, "2026-11-01" in names), (15, True, False))
+            self.assertTrue((base / store.mirrored()["at"] / "settings.json").is_file())
+            s["mirror"] = str(d / "없음"); store.save("settings", s)
+            store.mirror(now=True)
+            self.assertIn("연결", store.mirrored()["error"])
+            self.assertFalse((d / "없음").exists())
+            with self.assertRaises(ValueError):
+                server.backup({"root": str(d)})
+        finally:
+            store.save("settings", keep); store.mirror()
+
+    def test_pages_and_places(self):
+        """웹 카드의 항목과 즐겨찾기를 여는 곳."""
+        d = Path(tempfile.mkdtemp()); f = d / "내 화면.html"; f.write_text("x", "utf-8"); (d / "a.exe").write_bytes(b"MZ")
+        g = server.pages({"op": "add", "target": str(f)})["pages"]
+        self.assertEqual((g["list"][-1]["name"], g["list"][-1]["url"], g["now"]), ("내 화면", f.as_uri(), g["list"][-1]["id"]))
+        for bad in (str(d / "a.exe"), str(d / "없음.html"), "javascript:alert(1)"):
+            with self.assertRaises(ValueError):
+                server.pages({"op": "add", "target": bad})
+        self.assertEqual(server.pages({"op": "drop", "id": g["now"]})["pages"]["list"], g["list"][:-1])
+        from unittest import mock
+        with mock.patch.object(shortcuts, "fetch_icons"):
+            t = store.load("bookmarks")["tabs"][0]["id"]
+            add = lambda **q: shortcuts.edit(dict(q, op="add", tab=t))["bookmarks"]["tabs"][0]["items"][-1]
+            self.assertEqual(add(name="가", target="example.com", open="win")["open"], "win")
+            self.assertEqual(add(name="나", target=str(f), open="in")["open"], "in")
+            self.assertNotIn("open", add(name="다", target=str(d / "a.exe"), open="in"))
+            i = add(name="라", target="example.com", open="")
+            self.assertNotIn("open", i)
+            self.assertEqual(shortcuts.find(shortcuts.edit({"op": "rename", "id": i["id"], "name": "라", "open": "out"})["bookmarks"], i["id"])[1]["open"], "out")
+
+    def test_site_browser(self):
+        """고른 브라우저로 열기. 프로그램 파일이나 이상한 주소는 넘기지 않는다."""
+        with mock.patch.object(server, "browser", lambda exe: "C:/x/" + exe), mock.patch.object(server.subprocess, "Popen") as go, mock.patch.object(shortcuts, "MAC", False):
+            self.assertEqual(server.site({"url": "https://example.com/a", "with": "edge"}), {"exe": ["msedge"]})
+            self.assertEqual(go.call_args[0][0], ["C:/x/msedge.exe", "https://example.com/a"])
+            for bad in ({"url": "https://example.com"}, {"url": "javascript:alert(1)", "with": "chrome"}, {"url": "--flag x", "with": "chrome"}, {"url": "C:/Windows/notepad.exe", "with": "chrome"}):
+                with self.assertRaises(ValueError):
+                    server.site(bad)
+            self.assertEqual(go.call_count, 1)
+            with mock.patch.object(server, "browser", lambda exe: None), self.assertRaises(ValueError):
+                server.site({"url": "https://example.com", "with": "chrome"})
+
+    def test_recent(self):
+        from hd import recent
+        from unittest import mock
+        d = Path(tempfile.mkdtemp())
+        (d / "안").mkdir(); (d / "node_modules").mkdir()
+        for n, at in (("옛.docx", 100), ("안/새.xlsx", 300), ("프로그램.exe", 400), ("~$옛.docx", 500), ("node_modules/a.html", 600)):
+            (d / n).write_bytes(b"x"); os.utime(d / n, (at, at))
+        s = store.load("settings"); keep = json.loads(json.dumps(s))
+        try:
+            s["recent"] = [str(d)]; store.save("settings", s)
+            with mock.patch.object(recent, "opened", lambda: []):
+                r = recent.overview()
+                self.assertEqual([(x["name"], x["kind"]) for x in r["files"]], [("새.xlsx", "표"), ("옛.docx", "문서")])
+                self.assertNotIn("path", r["files"][0])
+                with mock.patch.object(recent.shortcuts, "launch") as go:
+                    recent.launch({"id": r["files"][0]["id"]})
+                    self.assertEqual(Path(go.call_args[0][0]["path"]), d / "안" / "새.xlsx")
+                    with self.assertRaises(ValueError):
+                        recent.launch({"id": "없는번호"})
+                self.assertEqual(recent.folders({"op": "drop", "path": str(d)}), {"files": [], "folders": []})
+        finally:
+            store.save("settings", keep)
+
     def test_busy_file_is_not_broken(self):
         """다른 프로그램이 파일을 붙잡고 있을 때 어제 백업으로 덮지 않는다."""
         from unittest import mock
@@ -528,6 +606,7 @@ class Newer(unittest.TestCase):
         self.assertEqual((s["pos"]["bm"], s["pos"]["vid"], s["pos"]["res"], s["pos"]["sto"], s["threads"]["open"], s["threads"]["keywords"]), ([3, 1, 5, 15], [5, 1, 9, 15], [9, 1, 11, 6], [11, 1, 13, 6], ["threads"], ["전자책"]))
         self.assertEqual((s["bg"]["glass"], s["bg"]["now"]), (62, "a.jpg"))
         server.clean_pos(s["pos"])
+        self.assertEqual([k for k in ("web", "rec", "tm") if k in s["off"]], ["web", "rec", "tm"])
         self.assertEqual(s["threads"]["every"], 600)
         s["cities"] = [{"name": "서울", "lat": 37.5665, "lon": 126.978}]
         store.save("settings", s)

@@ -22,7 +22,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: AssemblyTitle("Home Desk")]
 [assembly: AssemblyProduct("Home Desk")]
-[assembly: AssemblyVersion("2.14.0.0")]
+[assembly: AssemblyVersion("2.15.0.0")]
 
 static class Native
 {
@@ -432,7 +432,8 @@ public class Spot
 /// <summary>옆 칸에 띄우는 사이트 하나. 모델을 늘리려면 DeskForm.Sites에 한 줄을 더하고 web/app.js의 PANES에도 같은 이름으로 더한다.</summary>
 public class Site
 {
-    public readonly string Id, Name, Home;
+    public string Id, Home;
+    public readonly string Name;
     readonly string[] hosts;
     public bool Open;
     public int Share;          // 아래에 다른 것이 있을 때 차지할 높이(%)
@@ -450,7 +451,7 @@ public class Site
     }
 
     /// <summary>옆 칸 안에서 열어도 되는 주소인지. "*.": 아래 주소까지 모두.</summary>
-    public bool Owns(string uri)
+    public virtual bool Owns(string uri)
     {
         Uri u;
         if (!Uri.TryCreate(uri, UriKind.Absolute, out u) || u.Scheme != "https") return false;
@@ -459,6 +460,59 @@ public class Site
         foreach (string d in hosts)
             if (d.StartsWith("*.") ? h == d.Substring(2) || h.EndsWith(d.Substring(1)) : h == d) return true;
         return false;
+    }
+}
+
+/// <summary>아무 사이트나 이 PC의 HTML·PDF·SVG 파일 하나를 띄우는 판. 색인으로 여는 사이트(s…)와 웹 카드(card)가 쓰고, 단독 창으로 떼어 낼 수 있다.</summary>
+public class Web : Site
+{
+    public Rectangle Area;
+    public bool Show;
+    public ViewForm Out;       // 단독 창에 있으면 그 창
+    public readonly Label Where = new Label();
+
+    public Web(string id, string home) : base(id, "", home, 50) { Open = true; Bar.Visible = false; Box.Visible = false; }
+
+    /// <summary>열어도 되는 주소인지. 파일은 화면에 그릴 수 있는 것만.</summary>
+    public static bool Good(string uri)
+    {
+        Uri u;
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out u)) return false;
+        if (u.Scheme == "http" || u.Scheme == "https") return true;
+        return u.IsFile && Array.IndexOf(new[] { ".html", ".htm", ".pdf", ".svg" }, Path.GetExtension(u.LocalPath).ToLowerInvariant()) >= 0 && File.Exists(u.LocalPath);
+    }
+    public override bool Owns(string uri) { return Good(uri); }
+
+    /// <summary>지금 보고 있는 곳. 사이트는 이름을 속일 수 있으므로 주소의 앞부분을 함께 보여 준다.</summary>
+    public string Place()
+    {
+        Uri u;
+        if (!Uri.TryCreate(View != null && View.CoreWebView2 != null ? View.CoreWebView2.Source : Home, UriKind.Absolute, out u)) return "";
+        return u.IsFile ? Path.GetFileName(u.LocalPath) : u.Host;
+    }
+}
+
+/// <summary>보기 창을 떼어 낸 단독 창. 마지막에 둔 자리를 기억한다.</summary>
+public class ViewForm : Form
+{
+    public readonly Web Web;
+    public readonly Spot Spot;
+    public bool Own, Kept;     // 영상 때문에 전체 화면으로 바꿨는지, 화면을 본창으로 돌려보내는 중인지
+
+    public ViewForm(Form main, Web web, string place, int nth)
+    {
+        Web = web;
+        Spot = new Spot(this);
+        AutoScaleMode = AutoScaleMode.None;
+        MinimumSize = new Size(420, 320);
+        Icon = main.Icon;
+        if (!Spot.Load(this, place))
+        {
+            Rectangle w = Screen.FromControl(main).WorkingArea;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new Rectangle(w.X + w.Width * 15 / 100, w.Y + w.Height * 8 / 100, w.Width * 7 / 10, w.Height * 84 / 100);
+        }
+        if (nth > 0 && WindowState == FormWindowState.Normal) Location = new Point(Left + 32 * nth, Top + 32 * nth);   // 여러 개면 조금씩 비켜 놓는다
     }
 }
 
@@ -726,6 +780,8 @@ public class DeskForm : Form
         new Site("youtube", "YouTube", "https://www.youtube.com/", 50, "*.youtube.com", "youtu.be", "accounts.google.com", "accounts.google.co.kr", "consent.google.com"),
         new Site("netflix", "Netflix", "https://www.netflix.com/browse", 50, "*.netflix.com"),
     };
+    readonly Dictionary<string, Web> webs = new Dictionary<string, Web>();   // 화면 안의 것: 웹 카드(card)와 색인으로 연 사이트(s…)
+    readonly List<ViewForm> outs = new List<ViewForm>();
     readonly Raiser raiser = new Raiser();
     readonly System.Windows.Forms.Timer windows = new System.Windows.Forms.Timer();   // 아래 막대의 창 목록
     string listed = "";
@@ -802,7 +858,7 @@ public class DeskForm : Form
         clock.Start();
         Load += delegate { Start(); };
         FormClosing += delegate { SaveBounds(); };
-        FormClosed += delegate { closed = true; Taskbar.Restore(); if (Extra != null) Extra.Dispose(); };
+        FormClosed += delegate { closed = true; Taskbar.Restore(); if (Extra != null) Extra.Dispose(); foreach (ViewForm f in outs.ToArray()) f.Dispose(); };
     }
 
     /// <summary>끌 때 화면이 뒤로 물러난 다음 창이 사라진다. Windows가 끄라고 한 것이면 기다리게 하지 않는다.</summary>
@@ -813,9 +869,9 @@ public class DeskForm : Form
             leaving = true;
             e.Cancel = true;
             Land();
-            foreach (Site v in Videos) v.Box.Visible = false;
+            foreach (Site v in Over()) v.Box.Visible = false;
             Desk.CoreWebView2.PostWebMessageAsJson("{\"bye\":true}");
-            Motion.Run(210, delegate { }, delegate { if (Extra != null) Extra.Hide(); Hide(); Close(); });
+            Motion.Run(210, delegate { }, delegate { if (Extra != null) Extra.Hide(); foreach (ViewForm f in outs) f.Hide(); Hide(); Close(); });
             return;
         }
         if (leaving && e.CloseReason == CloseReason.UserClosing && Visible) { e.Cancel = true; return; }   // 물러나는 동안 X를 또 누른 것
@@ -942,7 +998,7 @@ public class DeskForm : Form
         bool left = Side.Dock == DockStyle.Left;
         Rectangle at = Side.Bounds;
         int gone = left ? -at.Width : ClientSize.Width, from = show ? gone : at.X, to = show ? at.X : gone;
-        foreach (Site v in Videos) v.Box.Visible = false;   // 카드가 멎으면 새 자리에 다시 얹는다
+        foreach (Site v in Over()) v.Box.Visible = false;   // 카드가 멎으면 새 자리에 다시 얹는다
         SuspendLayout();
         if (!show) Desk.Bounds = ClientRectangle;   // 밑에서 먼저 넓어지고, 옆 칸이 그 위를 지나 나간다
         Grip.BringToFront();
@@ -1049,6 +1105,234 @@ public class DeskForm : Form
                 if (v.View == null && env != null) Load2(v);
             }
         }
+        foreach (Web w in webs.Values)
+        {
+            if (w.Area.Width > 0) w.Box.Bounds = new Rectangle(Desk.Left + w.Area.X, Desk.Top + w.Area.Y, w.Area.Width, w.Area.Height);
+            bool see = w.Show && w.Area.Width > 0;
+            if (w.Box.Visible != see) w.Box.Visible = see;
+            if (see) w.Box.BringToFront();
+        }
+    }
+
+    /// <summary>Home Desk 화면 위에 얹는 것 모두.</summary>
+    List<Site> Over()
+    {
+        List<Site> all = new List<Site>(Videos);
+        foreach (Web w in webs.Values) all.Add(w);
+        return all;
+    }
+
+    // ── 보기 창과 웹 카드 ──
+    /// <summary>화면이 알려 준 자리에 그 주소를 띄운다. 주소가 비면 닫는다.</summary>
+    void Put(string id, string url, Rectangle area, bool show)
+    {
+        if (id != "card" && (id == null || id.Length > 20 || id[0] != 's')) return;
+        Web w;
+        webs.TryGetValue(id, out w);
+        if (string.IsNullOrEmpty(url)) { if (w != null) { webs.Remove(id); Drop(w); } return; }
+        if (!Web.Good(url)) { if (w != null) { webs.Remove(id); Drop(w); } Send("webbad", id); return; }
+        if (w == null)
+        {
+            webs[id] = w = new Web(id, url);
+            w.Box.BackColor = Side.BackColor;
+            Controls.Add(w.Box);
+            w.Box.BringToFront();
+        }
+        else if (w.Home != url)
+        {
+            w.Home = url;
+            if (Live(w)) w.View.CoreWebView2.Navigate(url);
+        }
+        w.Area = area;
+        w.Show = show;
+        if (w.View == null && env != null) LoadWeb(w);
+        Video();
+    }
+
+    void Drop(Web w)
+    {
+        if (cinema == w) Cinema(w, false);
+        w.Open = false;
+        if (w.Box.Parent != null) w.Box.Parent.Controls.Remove(w.Box);
+        if (w.View != null) w.View.Dispose();
+        w.View = null;
+        w.Box.Dispose();
+    }
+
+    void Send(string key, object v)
+    {
+        if (Desk.CoreWebView2 == null) return;
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d[key] = v;
+        Desk.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(d));
+    }
+
+    void Report(Web w)
+    {
+        if (!Live(w)) return;
+        CoreWebView2 c = w.View.CoreWebView2;
+        if (w.Out != null) { w.Out.Text = c.DocumentTitle == "" ? w.Place() : c.DocumentTitle; w.Where.Text = w.Place(); return; }
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["id"] = w.Id;
+        d["title"] = c.DocumentTitle;
+        d["place"] = w.Place();
+        d["back"] = c.CanGoBack;
+        Send("web", d);
+    }
+
+    async void LoadWeb(Web w)
+    {
+        try
+        {
+            WebView2 t = new WebView2();
+            w.View = t;
+            t.Dock = DockStyle.Fill;
+            t.DefaultBackgroundColor = w.Box.BackColor;
+            w.Box.Controls.Add(t);
+            t.BringToFront();
+            t.KeyDown += OnKey;
+            await t.EnsureCoreWebView2Async(env);
+            CoreWebView2 c = t.CoreWebView2;
+            c.Settings.IsWebMessageEnabled = false;
+            c.Settings.AreHostObjectsAllowed = false;
+            c.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e)
+            {
+                if (e.WindowFeatures.HasSize || e.WindowFeatures.HasPosition) return;   // 로그인 같은 작은 창은 원래 화면과 이어져 있어야 한다
+                e.Handled = true;
+                if (w.Out == null && w.Id != "card" && e.Uri.StartsWith("http")) { Send("webopen", e.Uri); return; }   // 새 창 링크는 색인을 하나 더 연다
+                bool file = e.Uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase);   // 사이트가 이 PC의 파일을 열게 하지 못한다
+                if (Web.Good(e.Uri) && (!file || c.Source.StartsWith("file:", StringComparison.OrdinalIgnoreCase))) c.Navigate(e.Uri);
+            };
+            c.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e) { if (Refused(e.Uri)) BeginInvoke((Action)delegate { Outward(w, "구글이 이 창에서의 로그인을 막았습니다."); }); };
+            c.DocumentTitleChanged += delegate { Report(w); };
+            c.SourceChanged += delegate { Report(w); };
+            c.HistoryChanged += delegate { Report(w); };
+            c.WindowCloseRequested += delegate { if (w.Out != null) w.Out.Close(); else if (w.Id != "card") Send("webend", w.Id); };
+            c.ContainsFullScreenElementChanged += delegate { Wide(w, c.ContainsFullScreenElement); };
+            Tint();
+            c.Navigate(w.Home);
+        }
+        catch (ObjectDisposedException) { }        // 여는 사이에 닫았다
+        catch (InvalidOperationException) { }
+        catch (Exception x) { if (w.Open) Log("화면을 열지 못했습니다: " + x); }
+    }
+
+    void Outward(Web w, string why)
+    {
+        if (asked) return;
+        asked = true;
+        if (MessageBox.Show(w.Out != null ? (Form)w.Out : this, why + "\n\n브라우저로 열까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Away2(w);
+    }
+
+    /// <summary>보던 것을 기본 브라우저로 연다.</summary>
+    void Away2(Web w)
+    {
+        string at = Live(w) && w.View.CoreWebView2.Source != "about:blank" ? w.View.CoreWebView2.Source : w.Home;
+        Uri u;
+        if (!Uri.TryCreate(at, UriKind.Absolute, out u)) return;
+        if (Refused(at) || u.Host.StartsWith("accounts.")) u = new Uri(w.Home);   // 로그인 중간의 주소는 다른 브라우저에서 이어지지 않는다
+        if (!u.IsFile) { OpenOutside(u.AbsoluteUri); return; }
+        if (Web.Good(u.AbsoluteUri)) try { ProcessStartInfo p = new ProcessStartInfo(u.LocalPath); p.UseShellExecute = true; Process.Start(p); } catch (Exception x) { Log("파일을 열지 못했습니다: " + x.Message); }
+    }
+
+    void Wide(Web w, bool on)
+    {
+        if (w.Out == null) { Cinema(w, on); return; }
+        w.Bar.Visible = !on;
+        if (on && !w.Out.Spot.Full) { w.Out.Own = true; w.Out.Spot.Set(true); }
+        if (!on && w.Out.Own) { w.Out.Own = false; w.Out.Spot.Set(false); }
+        Cover();
+    }
+
+    /// <summary>읽거나 적는 중이 아닐 때만 새로 고친다.</summary>
+    async void Again(Web w)
+    {
+        try { if (Live(w) && await w.View.CoreWebView2.ExecuteScriptAsync("(function(){var a=document.activeElement;return !document.querySelector('html:hover')&&!(a&&(a.isContentEditable||/^(INPUT|TEXTAREA)$/.test(a.tagName)))})()") == "true") w.View.Reload(); }
+        catch (Exception) { }
+    }
+
+    void Do(string id, string act)
+    {
+        Web w;
+        if (!webs.TryGetValue(id ?? "", out w)) return;
+        if (act == "browser") Away2(w);
+        if (act == "window") { webs.Remove(id); PopOut(w); }
+        if (!Live(w)) return;
+        if (act == "back" && w.View.CanGoBack) w.View.GoBack();
+        if (act == "reload") w.View.Reload();
+        if (act == "again") Again(w);
+    }
+
+    /// <summary>단독 창으로 연다. 같은 것이 이미 떠 있으면 그 창을 꺼낸다.</summary>
+    void Alone(string url)
+    {
+        if (!Web.Good(url)) { Send("webbad", "win"); return; }
+        foreach (ViewForm f in outs) if (f.Web.Home == url) { Native.Front(f.Handle); return; }
+        Web w = new Web("win", url);
+        w.Box.BackColor = Side.BackColor;
+        PopOut(w);
+    }
+
+    void PopOut(Web w)
+    {
+        string place = "";
+        try { place = File.ReadAllText(Path.Combine(Data, "window3.txt")).Trim(); } catch (Exception) { }
+        ViewForm f = new ViewForm(this, w, place, outs.Count);
+        w.Out = f;
+        if (w.Bar.Controls.Count == 0)
+        {
+            Row(w.Bar, 5, 5, 62, 14, 14);
+            AddButton(w.Bar, "←", "뒤로", delegate { if (Live(w) && w.View.CanGoBack) w.View.GoBack(); });
+            AddButton(w.Bar, "↻", "새로고침", delegate { if (Live(w)) w.View.Reload(); });
+            w.Where.Dock = DockStyle.Fill;
+            w.Where.TextAlign = ContentAlignment.MiddleCenter;
+            w.Where.AutoEllipsis = true;
+            w.Bar.Controls.Add(w.Where);
+            AddButton(w.Bar, "Home Desk 안으로", "Home Desk 안에서 보기", delegate { Inward(w); });
+            AddButton(w.Bar, "브라우저로", "기본 브라우저로 열기", delegate { Away2(w); });
+        }
+        w.Bar.Height = (int)(34 * Native.Scale(this));
+        w.Bar.Visible = true;
+        w.Box.Controls.Add(w.Bar);
+        if (w.View != null) w.View.BringToFront();
+        w.Box.Dock = DockStyle.Fill;
+        w.Box.Visible = true;
+        f.Text = w.Place();
+        w.Where.Text = w.Place();
+        f.Controls.Add(w.Box);
+        f.FormClosing += delegate { try { File.WriteAllText(Path.Combine(Data, "window3.txt"), f.Spot.Save()); } catch (Exception) { } };
+        f.FormClosed += delegate { outs.Remove(f); if (!f.Kept) Drop(w); if (!closed) Cover(); };
+        outs.Add(f);
+        Paint2();
+        f.Show();
+        if (w.View == null && env != null) LoadWeb(w); else Report(w);
+    }
+
+    /// <summary>단독 창의 화면을 보던 그대로 Home Desk 안으로 옮긴다.</summary>
+    int back1;
+    void Inward(Web w)
+    {
+        ViewForm f = w.Out;
+        if (f == null) return;
+        f.Kept = true;
+        w.Out = null;
+        w.Id = "sw" + ++back1;
+        w.Bar.Visible = false;
+        w.Box.Visible = false;
+        w.Box.Dock = DockStyle.None;
+        w.Show = false;
+        Controls.Add(w.Box);
+        webs[w.Id] = w;
+        f.Close();
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["id"] = w.Id;
+        d["url"] = w.Home;
+        d["name"] = "";
+        d["title"] = Live(w) ? w.View.CoreWebView2.DocumentTitle : "";
+        d["place"] = w.Place();
+        Send("webin", d);
+        Native.Front(Handle);
+        Report(w);
     }
 
     void Play(string id)
@@ -1112,7 +1396,7 @@ public class DeskForm : Form
         if (Extra != null && (on ? site.Away && Array.IndexOf(Sites, site) >= 0 : Extra.Movie == site)) { Movie(site, on); return; }
         if (on ? cinema != null : cinema != site) return;
         Land();
-        if (Array.IndexOf(Videos, site) >= 0)
+        if (Array.IndexOf(Videos, site) >= 0 || site is Web)
         {
             SuspendLayout();
             cinema = on ? site : null;
@@ -1270,7 +1554,10 @@ public class DeskForm : Form
         BackColor = dark ? Color.FromArgb(12, 12, 14) : Color.FromArgb(227, 227, 230);   // 화면 바탕과 같은 색
         Desk.DefaultBackgroundColor = BackColor;
         if (Extra != null) { Extra.BackColor = back; Extra.Deck.Tone(back, line); Native.DarkTitle(Extra.Handle, dark); }
-        foreach (Site x in Sites)
+        List<Site> bars = new List<Site>(Sites);
+        foreach (Web w in webs.Values) bars.Add(w);
+        foreach (ViewForm f in outs) { bars.Add(f.Web); f.BackColor = back; Native.DarkTitle(f.Handle, dark); }
+        foreach (Site x in bars)
         {
             x.Bar.BackColor = x.Box.BackColor = back;
             foreach (Control b in x.Bar.Controls) { b.BackColor = back; b.ForeColor = ink; }
@@ -1282,7 +1569,10 @@ public class DeskForm : Form
     void Tint()
     {
         // 기기 설정을 따르는 사이트도 같은 밝기로 맞춘다
-        foreach (Site[] all in new[] { Sites, Videos }) foreach (Site x in all) if (Live(x))
+        List<Site> every1 = Over();
+        every1.AddRange(Sites);
+        foreach (ViewForm f in outs) every1.Add(f.Web);
+        foreach (Site x in every1) if (Live(x))
             x.View.CoreWebView2.Profile.PreferredColorScheme = dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
     }
 
@@ -1292,6 +1582,8 @@ public class DeskForm : Form
         e.Handled = true;
         Control c = s as Control;
         if (Extra != null && c != null && c.FindForm() == Extra) { if (Extra.Movie == null) { Extra.Spot.Set(!Extra.Spot.Full); Cover(); } return; }
+        ViewForm v = c == null ? null : c.FindForm() as ViewForm;
+        if (v != null) { if (!v.Own) { v.Spot.Set(!v.Spot.Full); Cover(); } return; }
         if (cinema != null) return;   // 영상 전체 화면은 Esc로 끝낸다
         Full(!spot.Full);
     }
@@ -1316,6 +1608,7 @@ public class DeskForm : Form
         List<string> on = new List<string>();
         if (spot.Full && WindowState != FormWindowState.Minimized) on.Add(Screen.FromControl(this).DeviceName);
         if (Extra != null && Extra.Visible && Extra.Spot.Full && Extra.WindowState != FormWindowState.Minimized) on.Add(Screen.FromControl(Extra).DeviceName);
+        foreach (ViewForm f in outs) if (f.Visible && f.Spot.Full && f.WindowState != FormWindowState.Minimized) on.Add(Screen.FromControl(f).DeviceName);
         Taskbar.Hide(on.ToArray());
     }
 
@@ -1417,7 +1710,10 @@ public class DeskForm : Form
         string op = m.TryGetValue("op", out v) ? v as string : null;
         if (op == "theme") { dark = m.TryGetValue("dark", out v) && v is bool && (bool)v; Paint2(); try { File.WriteAllText(Path.Combine(Data, "look.txt"), dark ? "dark" : "light"); } catch (Exception) { } }
         if (op == "offline") Task.Run((Func<bool>)EnsureServer);
-        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); }
+        if (op == "name" && m.TryGetValue("text", out v) && v is string && ((string)v).Trim() != "") { Text = ((string)v).Trim(); if (Extra != null) Extra.Text = SideForm.Title(Text); Send("app", Assembly.GetExecutingAssembly().GetName().Version.ToString(3)); }
+        if (op == "web-clear") { foreach (Web w0 in new List<Web>(webs.Values)) Drop(w0); webs.Clear(); }   // 화면을 새로 읽었다
+        if (op == "web-do") Do(m.TryGetValue("id", out v) ? v as string : null, m.TryGetValue("act", out v) ? v as string : null);
+        if (op == "web-win") Alone(m.TryGetValue("url", out v) ? v as string : null);
         if (op == "full") Full(m.TryGetValue("on", out v) && v is bool && (bool)v);
         if (op == "close-app") BeginInvoke((Action)Close);
         if (op == "shell" && m.TryGetValue("name", out v))
@@ -1440,11 +1736,18 @@ public class DeskForm : Form
             raiser.Name(names);
         }
         if (op == "video-back") foreach (Site x in Videos) if (x.Open && Live(x) && x.View.CanGoBack) x.View.GoBack();
-        if (op == "video")
+        if (op == "video" || op == "web")
         {
             int[] n = new int[4];
             for (int i = 0; i < 4; i++) if (!m.TryGetValue("xywh".Substring(i, 1), out v) || !(v is int)) return; else n[i] = (int)v;
-            area = new Rectangle(n[0], n[1], Math.Max(0, n[2]), Math.Max(0, n[3]));
+            Rectangle spot1 = new Rectangle(n[0], n[1], Math.Max(0, n[2]), Math.Max(0, n[3]));
+            if (op == "web")
+            {
+                string id = m.TryGetValue("id", out v) ? v as string : null, url1 = m.TryGetValue("url", out v) ? v as string : null;
+                Put(id, url1, spot1, m.TryGetValue("show", out v) && v is bool && (bool)v);
+                return;
+            }
+            area = spot1;
             showing = m.TryGetValue("show", out v) && v is bool && (bool)v;
             Play(m.TryGetValue("site", out v) ? v as string : "");
             Video();

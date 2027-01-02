@@ -50,8 +50,8 @@ def launch(path):
 PICK = ('tell current application to activate\nset p to choose file with prompt "프로그램이나 파일 고르기" default location (path to applications folder)\nreturn POSIX path of p')
 
 
-def pick():
-    r = run(["/usr/bin/osascript", "-e", PICK], 600)
+def pick(folder=False):
+    r = run(["/usr/bin/osascript", "-e", 'tell current application to activate\nset p to choose folder with prompt "폴더 고르기"\nreturn POSIX path of p' if folder else PICK], 600)
     out = r.stdout.decode("utf-8", "replace").strip()
     if r.returncode and b"-128" not in r.stderr:  # -128은 취소
         print("파일 창 오류:", r.stderr.decode("utf-8", "replace")[:300])
@@ -173,7 +173,7 @@ def drives():
         except OSError:
             continue
         if u.total:
-            out.append({"name": name, "total": u.total, "used": u.total - u.free, "free": u.free})
+            out.append({"name": name, "at": at, "total": u.total, "used": u.total - u.free, "free": u.free})
     return out
 
 

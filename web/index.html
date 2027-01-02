@@ -24,6 +24,8 @@
   </div>
 </header>
 <div id="laybar" class="bar" hidden></div>
+<nav id="sites" aria-label="열어 둔 화면" hidden></nav>
+<div class="deskw">
 <main class="g" id="grid">
   <section class="card clock inv" data-card="clock" aria-label="시계·날짜"><div class="time" id="ck-time"></div>
     <div class="ckd"><div id="ck-date"></div><div class="sunline" id="ck-sun"></div><div id="ck-sub"></div></div></section>
@@ -44,8 +46,13 @@
       <div class="mview" id="mview"></div></div></section>
   <section class="card th" data-card="th"><div class="hd"><h2>Threads</h2><div class="acts"><div class="seg flat" id="th-side" role="group" aria-label="Threads 창 자리"></div><button class="b s on" data-act="th-open" id="th-open">옆에 열기</button></div></div><div class="sc" id="th"></div></section>
   <section class="card vid" data-card="vid"><div class="hd"><h2>영상</h2><div class="acts"><button class="b s" data-act="vid-back" id="vid-back" hidden>뒤로</button><div class="seg flat" id="vid-tabs" role="group" aria-label="볼 곳"></div></div></div><div id="vid" class="vbox"></div></section>
+  <section class="card web" data-card="web"><div class="hd"><h2>웹</h2><div class="acts"><button class="b s" data-act="web-do" data-k="back" id="web-back" title="뒤로" aria-label="뒤로" hidden>←</button><button class="b s" data-act="web-do" data-k="reload" id="web-again" title="새로고침" aria-label="새로고침" hidden>↻</button><button class="b s" data-act="web-big" id="web-big" hidden>크게</button><div class="seg flat" id="web-tabs" role="group" aria-label="볼 화면"></div><button class="b s" data-act="web-open">고르기</button></div></div><div id="web" class="vbox"></div></section>
+  <section class="card rec" data-card="rec"><div class="hd"><h2>최근 파일</h2><div class="acts"><div class="seg flat" id="rec-tabs" role="group" aria-label="종류"></div><button class="b s" data-act="rec-open">폴더</button></div></div><div class="sc" id="rec"></div></section>
+  <section class="card tm" data-card="tm"><div class="hd"><h2>타이머</h2><span class="sub" id="tm-sub"></span></div><div id="tm" class="tmx"></div></section>
   <section class="card res" data-card="res"><div class="hd"><h2>PC 리소스</h2><span class="sub" id="res-sub"></span></div><div class="gauges" id="res"></div></section>
 </main>
+<section id="stage" aria-label="사이트"><div><p>여는 중입니다…</p></div></section>
+</div>
 <footer class="tray" id="tray" aria-label="작업 막대" hidden>
   <button class="tk" data-act="shell" data-k="start" title="Windows 시작 메뉴"><svg viewBox="0 0 24 24" class="win" aria-hidden="true"><path d="M4 4h7.500v7.500H4zM12.500 4H20v7.500h-7.500zM4 12.500h7.500V20H4zM12.500 12.500H20V20h-7.500z"/></svg><span>시작</span></button>
   <button class="tk" data-act="shell" data-k="files" title="파일 탐색기"><svg viewBox="0 0 24 24" class="fold" aria-hidden="true"><path d="M3 6.500A1.500 1.500 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18z"/><path d="M3 11h18"/></svg><span>탐색기</span></button>

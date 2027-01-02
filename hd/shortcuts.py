@@ -36,7 +36,8 @@ def folders(where):
     if not WIN:
         return []
     ids = {"desktop": ("B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "C4AA340D-F20F-4863-AFEF-F87EF2E6BA25"),
-           "start": ("A77F5D77-2E2B-44C3-A6A2-ABA601054A51", "0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8")}[where]
+           "start": ("A77F5D77-2E2B-44C3-A6A2-ABA601054A51", "0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8"), "recent": ("AE50C081-EBD2-438A-8655-8A092E34987A",),
+           "mydesk": ("B4BFCC3A-DB2C-424C-B029-7FE99A87C641",), "docs": ("FDD39AD0-238F-46AF-ADB4-6C85480369C7",), "downloads": ("374DE290-123F-4565-9164-39C4925E467B",)}[where]
     return [p for p in map(_known, ids) if p and p.is_dir()]
 
 
@@ -125,15 +126,39 @@ def web_item(name, url):
     return {"id": store.new_id(), "name": name.strip() or u.hostname, "kind": "web", "url": url, "icon": None}
 
 
-def make(name, target):
+def local(target):
+    """이 컴퓨터의 파일 위치. 파일이 아니라 사이트 주소면 None."""
     t = target.strip().strip('"')
     if re.match(r"file:///[A-Za-z]:", t, re.I):  # 브라우저 주소창에서 복사한 내 PC의 파일
         t = unquote(re.split(r"[?#]", t[8:])[0]).replace("/", "\\")
     elif MAC and re.match(r"file:///", t, re.I):
         t = unquote(re.split(r"[?#]", t[7:])[0])
     if re.match(r"[A-Za-z]:[\\/]|\\\\|/" + ("|~/" if MAC else ""), t):
-        return from_path(t, name.strip())
-    return web_item(name, t)
+        return t
+    return None
+
+
+def make(name, target):
+    t = local(target)
+    return from_path(t, name.strip()) if t else web_item(name, target.strip().strip('"'))
+
+
+PLACES = ("in", "win", "out", "chrome", "edge")
+WEBFILE = (".html", ".htm", ".pdf", ".svg")  # 창 프로그램 안에서 바로 볼 수 있는 파일
+
+
+def page(name, target):
+    """웹 카드에 띄울 사이트나 파일."""
+    t = local(target)
+    if not t:
+        i = web_item(name, target)
+        return {"id": i["id"], "name": i["name"][:30], "url": i["url"]}
+    p = Path(t).expanduser()
+    if not p.is_absolute() or not p.is_file():
+        raise ValueError("파일을 찾을 수 없습니다: " + str(p))
+    if p.suffix.lower() not in WEBFILE:
+        raise ValueError("HTML, PDF, SVG 파일만 카드에 띄울 수 있습니다")
+    return {"id": store.new_id(), "name": (name.strip() or p.stem)[:30], "url": p.as_uri()}
 
 
 # ── 실행 ──
@@ -480,6 +505,14 @@ def _name(v, what="이름"):
     return v
 
 
+def _where(it, q):
+    """여는 곳: Home Desk 안(in), 단독 창(win), 크롬(chrome), 엣지(edge), 기본 브라우저나 프로그램(out). 적지 않으면 설정의 기본값을 따른다."""
+    if "open" in q:
+        it.pop("open", None)
+        if q["open"] in PLACES and (it["kind"] == "web" or Path(it.get("path") or "").suffix.lower() in WEBFILE):
+            it["open"] = q["open"]
+
+
 def edit(q):
     """화면에서 온 편집 명령 하나를 저장한다."""
     op, fresh, errors, gone, made = q.get("op"), [], [], [], None
@@ -507,6 +540,8 @@ def edit(q):
             for r in rows[:300]:
                 try:
                     it = take(r) if op == "import" else make(str(r.get("name", "")), str(r.get("target", "")))
+                    if op == "add":
+                        _where(it, r)
                     fresh.append(it)
                     t["items"].append({k: v for k, v in it.items() if k[0] != "_"})
                 except (ValueError, OSError, KeyError) as e:
@@ -522,6 +557,7 @@ def edit(q):
                 gone = [it]
             elif op == "rename":
                 it["name"] = _name(q.get("name"))
+                _where(it, q)
                 if it["kind"] == "web" and q.get("target"):
                     url = web_item(it["name"], q["target"])["url"]
                     if url != it["url"]:
@@ -565,16 +601,16 @@ def edit(q):
 PICK = """import sys,tkinter as tk
 from tkinter import filedialog as f
 r=tk.Tk();r.withdraw();r.attributes('-topmost',1);r.update()
-p=f.askopenfilename(parent=r,title='프로그램이나 파일 고르기',filetypes=[('프로그램·바로가기·문서','*.exe *.lnk *.url *.bat *.html *.htm *.pdf *.docx *.xlsx *.pptx *.hwp *.hwpx *.txt *.epub'),('모든 파일','*.*')])
+p=f.askdirectory(parent=r,title='폴더 고르기') if len(sys.argv)>2 else f.askopenfilename(parent=r,title='프로그램이나 파일 고르기',filetypes=[('프로그램·바로가기·문서','*.exe *.lnk *.url *.bat *.html *.htm *.pdf *.docx *.xlsx *.pptx *.hwp *.hwpx *.txt *.epub'),('모든 파일','*.*')])
 open(sys.argv[1],'w',encoding='utf-8').write(p or '')"""
 
 
-def pick_file():
+def pick_file(folder=False):
     if MAC:
-        return mac.pick()
+        return mac.pick(folder)
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "pick.txt"
-        r = subprocess.run([sys.executable, "-X", "utf8", "-c", PICK, str(out)], timeout=600, capture_output=True, creationflags=NOWIN)
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", PICK, str(out)] + (["dir"] if folder else []), timeout=600, capture_output=True, creationflags=NOWIN)
         if not out.exists():
             print("파일 창 오류:", r.stderr.decode("utf-8", "replace")[-300:])
             raise ValueError("파일 고르기 창을 열지 못했습니다. 파일 위치를 직접 적어 주세요")
@@ -595,5 +631,5 @@ def drives():
         except OSError:
             continue
         if u.total:
-            out.append({"name": d.rstrip("\\") or d, "total": u.total, "used": u.total - u.free, "free": u.free})
+            out.append({"name": d.rstrip("\\") or d, "at": d, "total": u.total, "used": u.total - u.free, "free": u.free})
     return out
